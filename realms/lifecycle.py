@@ -174,6 +174,14 @@ def validate_live(record):
             raise OwnershipError("realm process left its scope")
 
 
+def private_temp(runtime):
+    from .workspace import directory
+    path = Path(runtime) / "tmp"
+    path.mkdir(mode=0o700, exist_ok=True)
+    directory(path)  # refuses symlinks, foreign owners and loose permissions
+    return str(path)
+
+
 def validate_environment(record, env):
     runtime = Path(record["runtime_dir"])
     required = {
@@ -187,6 +195,12 @@ def validate_environment(record, env):
         "CUA_DRIVER_RS_ENABLE_WAYLAND": "1",
         "GTK_USE_PORTAL": "0",
     }
+    if any(key in env for key in ('TMPDIR', 'TMP', 'TEMP')):
+        from .workspace import directory
+        temp = runtime / 'tmp'
+        directory(temp)
+        if any(env.get(key) != str(temp) for key in ('TMPDIR', 'TMP', 'TEMP')):
+            raise OwnershipError('private temp directory binding changed')
     if any(env.get(k) != value for k, value in required.items()):
         raise OwnershipError("private environment binding changed")
     if not re.fullmatch(

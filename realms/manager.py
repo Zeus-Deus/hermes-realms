@@ -301,6 +301,10 @@ class Manager:
                 "env"
             ]
             validate_environment(record, env)
+            if 'TMPDIR' not in env:  # an already-running pre-upgrade worker
+                from .lifecycle import private_temp
+                temp = private_temp(record['runtime_dir'])
+                env.update(TMPDIR=temp, TMP=temp, TEMP=temp)
             record["last_activity"] = time.time()
             self.registry.put(record)
             return env

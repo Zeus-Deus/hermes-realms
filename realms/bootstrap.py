@@ -86,7 +86,10 @@ def private_environment(runtime):
         for k in ("PATH", "LANG", "LC_ALL", "USER", "LOGNAME")
         if k in os.environ
     }
+    from .lifecycle import private_temp
+    temp = private_temp(runtime)
     env.update(
+        TMPDIR=temp, TMP=temp, TEMP=temp,
         HOME=str(home),
         XDG_RUNTIME_DIR=str(runtime),
         XDG_CONFIG_HOME=str(home / ".config"),
