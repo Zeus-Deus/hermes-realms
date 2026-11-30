@@ -45,13 +45,28 @@ function Controls({ ctx, session, owner }) {
   const button = (label, arg) => jsx(Button, { type: 'button', size: 'micro', variant: 'ghost', disabled: pending,
     onClick: () => void act(arg), children: label }, arg);
   const held = data.permission?.state !== 'optional';
-  const vmSetup = (data.requested_kind || data.kind) === 'omarchy-vm';
-  const needsSetup = (vmSetup ? data.vm_setup : data.setup)?.ready === false;
+  const job = data.preparation;
+  const setupRow = (probe, vm) => {
+    if (probe?.ready !== false) return null;
+    const kind = vm ? 'Omarchy VM' : 'Realm';
+    const command = probe.package_command;
+    return jsxs('div', { children: [
+      jsx('span', { children: `${kind} not ready · ${vm ? 'hermes realms vm doctor' : 'hermes realms doctor'}` }),
+      vm && jsx('span', { children: ' · Optional signed base: about 6.5 GB to download plus disk space; allow several minutes.' }),
+      command && jsxs('span', { children: [' · Administrator: ', jsx('code', { children: command }),
+        jsx(Button, { size: 'micro', variant: 'ghost', onClick: async () => {
+          try { if (active()) await navigator.clipboard.writeText(command); }
+          catch { if (active()) setError('Clipboard unavailable; select and copy the displayed command.'); }
+        }, children: 'Copy package command' })] }),
+      !held && job?.state !== 'running' && button('Set up ' + kind, vm ? 'setup vm' : 'setup')
+    ] }, kind);
+  };
   return jsxs('div', { role: 'group', 'aria-label': 'Private desktop', className: 'flex flex-wrap items-center gap-1 text-xs', children: [
     jsx('span', { children: held ? 'Realm: review required · /realm review' : summary(data, live || rows[0]) }),
-    !held && needsSetup && jsx('span', { children: `Setup needed on the owning backend: ${vmSetup ? 'hermes realms vm doctor' : 'hermes realms doctor'}` }),
-    !held && (!live || data.mode === 'host') && button('Use Realm', 'on realm --json'),
-    !held && (!live || data.mode === 'host') && button('Use Omarchy VM', 'on omarchy --json'),
+    setupRow(data.setup, false), setupRow(data.vm_setup, true),
+    job && jsx('span', { role: 'status', children: `Setup: ${job.message}` }),
+    !held && data.setup?.ready !== false && (!live || data.mode === 'host') && button('Use Realm', 'on realm --json'),
+    !held && data.vm_setup?.ready !== false && (!live || data.mode === 'host') && button('Use Omarchy VM', 'on omarchy --json'),
     live && localViewer(route) && button('Watch in browser', 'watch'),
     !held && live && button('Stop', 'stop --json'), !held && data.mode === 'realm' && button('Disable', 'off --json'),
     error && jsx('span', { role: 'alert', children: error })] });

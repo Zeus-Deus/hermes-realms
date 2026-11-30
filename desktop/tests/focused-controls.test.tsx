@@ -158,6 +158,17 @@ it('describes setup for the requested kind even if the previous kind is still se
   expect(rpc.mock.calls.map(c=>c[2]?.arg)).toEqual(['status --json'])
 })
 
+it('shows missing prerequisites for either kind before selection and starts only the chosen setup', async () => {
+  const {view,rpc} = mount(arg => arg === 'setup vm' ? {state:'running'} : {...status, requested:false, realms:[],
+    vm_setup:{ready:false, package_command:'pacman -S --needed qemu-full'}})
+  const setup = await view.findByRole('button',{name:'Set up Omarchy VM'})
+  expect(view.getByText('pacman -S --needed qemu-full')).toBeTruthy()
+  expect(view.getByRole('button',{name:/Copy package command/})).toBeTruthy()
+  expect(rpc.mock.calls.map(c=>c[2]?.arg)).toEqual(['status --json'])
+  fireEvent.click(setup)
+  await waitFor(()=>expect(rpc.mock.calls.map(c=>c[2]?.arg)).toEqual(['status --json','setup vm','status --json']))
+})
+
 it('distinguishes a failed VM request from an actual selection', async () => {
   const {view} = mount(() => ({...status, selected_kind:null, failed_requested_kind:'omarchy-vm', realms:[]}))
   await view.findByText(/Omarchy VM request failed/)

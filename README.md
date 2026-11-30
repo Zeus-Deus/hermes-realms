@@ -8,12 +8,12 @@ Requires official Hermes Agent **0.23.5 or later**. No host patch or custom Desk
 
 On the Linux backend that owns your chats, in the intended Hermes profile:
 
-1. Install the plugin: `hermes plugins install Zeus-Deus/hermes-realms`.
-2. Check the regular desktop prerequisites: `hermes realms doctor`.
-3. If packages are missing, have the backend administrator run the exact `package_guidance.command` printed by doctor. On other distributions, doctor lists the missing tools and packages instead. Realms does not run the command.
-4. Install the verified driver as your normal user: `hermes realms install-driver`. Re-run `hermes realms doctor`.
-5. **Optional, Omarchy VM only:** run `hermes realms vm doctor`, address its prerequisites, then `hermes realms vm install`. The installer selects the newest stable release with both an ISO and a signature. To choose a release, use `hermes realms vm install --version 4.0.3` instead.
-6. In Desktop, enable **Settings → Plugins → Realms** on that connection and open a new chat. See [setup](docs/setup.md) for backend enablement and existing profiles.
+1. `hermes plugins install Zeus-Deus/hermes-realms`
+2. `hermes realms setup`
+
+Setup checks this profile, installs the pinned driver if needed, and prints the exact package command for an administrator on Arch/Omarchy or Debian/Ubuntu. It never runs sudo or asks for your password. After the administrator installs packages, run setup again. To also build the optional signed Omarchy base, use `hermes realms setup --vm` (roughly 6.5 GB download plus a virtual disk; allow 15–30 minutes or longer).
+
+In Desktop enable **Settings → Plugins → Realms** and open the chat. The composer shows missing kinds before first use. Its **Set up** button runs the same user-level preparation on the owning backend; package commands can be copied, and readiness refreshes automatically. [Setup](docs/setup.md) covers backend enablement and existing profiles.
 
 ## Two kinds
 

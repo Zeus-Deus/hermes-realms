@@ -57,9 +57,9 @@ function ProfileHelp() {
     jsx("p", { children: "Run these commands on the Linux backend that owns the conversation, with its Hermes profile selected. Nothing is installed by opening this page." }),
     jsxs("ul", { children: [
       item("Check the regular Realm", "hermes realms doctor"),
-      item("Install the pinned driver", "hermes realms install-driver"),
+      item("Set up the regular Realm", "hermes realms setup"),
       item("Check Omarchy VM prerequisites", "hermes realms vm doctor"),
-      item("Prepare the VM base image", "hermes realms vm install"),
+      item("Also prepare the optional VM base", "hermes realms setup --vm"),
       item("Inspect VM storage and base image", "hermes realms vm settings")
     ] }),
     jsx("p", { children: "Use /realm status in the chat. Disable leaves a running desktop alone; Stop ends it and keeps the saved workspace. To delete a stopped workspace, use the owning profile’s interactive realms delete or realms vm delete command." })
@@ -125,13 +125,35 @@ function Controls({ ctx, session, owner }) {
     children: label
   }, arg);
   const held = data.permission?.state !== "optional";
-  const vmSetup = (data.requested_kind || data.kind) === "omarchy-vm";
-  const needsSetup = (vmSetup ? data.vm_setup : data.setup)?.ready === false;
+  const job = data.preparation;
+  const setupRow = (probe, vm) => {
+    if (probe?.ready !== false) return null;
+    const kind = vm ? "Omarchy VM" : "Realm";
+    const command = probe.package_command;
+    return jsxs2("div", { children: [
+      jsx2("span", { children: `${kind} not ready · ${vm ? "hermes realms vm doctor" : "hermes realms doctor"}` }),
+      vm && jsx2("span", { children: " · Optional signed base: about 6.5 GB to download plus disk space; allow several minutes." }),
+      command && jsxs2("span", { children: [
+        " · Administrator: ",
+        jsx2("code", { children: command }),
+        jsx2(Button, { size: "micro", variant: "ghost", onClick: async () => {
+          try {
+            if (active()) await navigator.clipboard.writeText(command);
+          } catch {
+            if (active()) setError("Clipboard unavailable; select and copy the displayed command.");
+          }
+        }, children: "Copy package command" })
+      ] }),
+      !held && job?.state !== "running" && button("Set up " + kind, vm ? "setup vm" : "setup")
+    ] }, kind);
+  };
   return jsxs2("div", { role: "group", "aria-label": "Private desktop", className: "flex flex-wrap items-center gap-1 text-xs", children: [
     jsx2("span", { children: held ? "Realm: review required · /realm review" : summary(data, live || rows[0]) }),
-    !held && needsSetup && jsx2("span", { children: `Setup needed on the owning backend: ${vmSetup ? "hermes realms vm doctor" : "hermes realms doctor"}` }),
-    !held && (!live || data.mode === "host") && button("Use Realm", "on realm --json"),
-    !held && (!live || data.mode === "host") && button("Use Omarchy VM", "on omarchy --json"),
+    setupRow(data.setup, false),
+    setupRow(data.vm_setup, true),
+    job && jsx2("span", { role: "status", children: `Setup: ${job.message}` }),
+    !held && data.setup?.ready !== false && (!live || data.mode === "host") && button("Use Realm", "on realm --json"),
+    !held && data.vm_setup?.ready !== false && (!live || data.mode === "host") && button("Use Omarchy VM", "on omarchy --json"),
     live && localViewer(route) && button("Watch in browser", "watch"),
     !held && live && button("Stop", "stop --json"),
     !held && data.mode === "realm" && button("Disable", "off --json"),

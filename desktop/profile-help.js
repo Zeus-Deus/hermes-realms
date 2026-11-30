@@ -9,9 +9,9 @@ export function ProfileHelp() {
     jsx('p', { children: 'Run these commands on the Linux backend that owns the conversation, with its Hermes profile selected. Nothing is installed by opening this page.' }),
     jsxs('ul', { children: [
       item('Check the regular Realm', 'hermes realms doctor'),
-      item('Install the pinned driver', 'hermes realms install-driver'),
+      item('Set up the regular Realm', 'hermes realms setup'),
       item('Check Omarchy VM prerequisites', 'hermes realms vm doctor'),
-      item('Prepare the VM base image', 'hermes realms vm install'),
+      item('Also prepare the optional VM base', 'hermes realms setup --vm'),
       item('Inspect VM storage and base image', 'hermes realms vm settings')
     ] }),
     jsx('p', { children: 'Use /realm status in the chat. Disable leaves a running desktop alone; Stop ends it and keeps the saved workspace. To delete a stopped workspace, use the owning profile’s interactive realms delete or realms vm delete command.' })
