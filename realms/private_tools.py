@@ -29,6 +29,14 @@ def _consent(session_id, owner, kind, args):
     from tools.approval_prompt import request_elicitation_consent
     token = set_current_session_key(session_id)
     try:
+        if set(args) == {'command'}:
+            from tools.approval import check_all_command_guards
+            # Plugin-owned execution must not turn an operator deny into an
+            # overridable question. Apply the stricter local policy to both
+            # kinds, to the original command rather than a quoted launcher.
+            verdict = check_all_command_guards(args['command'], 'local', has_host_access=True)
+            if verdict.get('approved') is not True:
+                raise PermissionError('Hermes command policy did not approve this private command. Nothing ran.')
         # JSON quoting makes newlines/control characters visible in the prompt.
         message = json.dumps({'conversation': owner, 'private_desktop': kind, 'operation': args}, ensure_ascii=True)
         if request_elicitation_consent(message, 'Allow this private Realm operation once?', surface='realms-operation') != 'accept':

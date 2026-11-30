@@ -38,3 +38,14 @@ def test_private_tool_does_not_accept_target_or_identity_arguments(selected_serv
         with pytest.raises(ValueError):
             runtime('private_tools').execute(service, name, args, session_id='parent')
     assert not starts
+
+@pytest.mark.parametrize('kind', ['realm', 'omarchy-vm'])
+def test_profile_command_deny_rule_survives_one_off_consent(selected_service, monkeypatch, kind):
+    from tools import approval_prompt
+    service, owner, starts, *_ = selected_service
+    service.owners.set_kind(owner, kind)
+    (service.home / 'config.yaml').write_text('approvals: {mode: "off", deny: ["printf blocked-marker"]}')
+    monkeypatch.setattr(approval_prompt, 'request_elicitation_consent', lambda *a, **kw: 'accept')
+    with pytest.raises(PermissionError, match='command policy'):
+        runtime('private_tools').execute(service, 'realm_terminal', {'command': 'printf blocked-marker'}, session_id='parent')
+    assert not starts
