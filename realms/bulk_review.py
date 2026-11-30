@@ -102,16 +102,6 @@ def preview(home):
             "decision": _valid_decision(home, decision) if decision else None}
 
 
-def _attached(owners, aliases_of):
-    """True when this process holds an execution lease for one of the owner's names."""
-    try:
-        from hermes_cli.session_execution import resolve_session_execution_context
-    except ImportError:
-        return False  # a separate setup/CLI process holds no backend lease
-    return any(resolve_session_execution_context(session_id=name) is not None
-               for name in (owners, *aliases_of(owners)))
-
-
 def owner_receipt(home, owner, old_contract, old_mode, digest, provenance):
     new_mode = old_mode if old_mode is not None else "ask"
     return new_mode, json.dumps({
@@ -134,10 +124,9 @@ def release(home, *, provenance, expected=None, attached=None):
     review = preview(home)
     if expected is not None and expected != review["digest"]:
         raise OwnerError("The chats to release changed since they were reviewed; review again")
-    if attached is None:
-        attached = lambda owner: _attached(owner, store.aliases)
-    # An attached old execution lease refuses conversion, as in /realm review.
-    skipped = [owner for owner, *_ in review["eligible"] if attached(owner)]
+    # Conversion is limited to the reviewed no-recorded-use population. An
+    # external administrator may additionally exclude attached legacy owners.
+    skipped = [owner for owner, *_ in review["eligible"] if attached and attached(owner)]
     released = []
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")

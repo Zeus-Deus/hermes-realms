@@ -121,8 +121,22 @@ class Config:
         # reads settings before the plugin's own dependencies are installed.
         parse_error = host_config.yaml.YAMLError
         try:
-            data = host_config.load_config_readonly(home=Path(home))
-            settings = data.get("plugins", {}).get("realms", {}) or {}
+            # The host reader on 0.23.5 is ambient and can create defaults.
+            # Parse only the selected profile's file; a parse error is not a
+            # missing configuration and must leave the integration degraded.
+            try:
+                with (Path(home) / "config.yaml").open(encoding="utf-8") as stream:
+                    data = host_config.yaml.safe_load(stream)
+            except FileNotFoundError:
+                return cls()
+            settings = ({} if data is None else data).get("plugins", {}).get("realms", {})
+            if not isinstance(settings, dict):
+                raise ValueError("invalid plugins.realms configuration")
+            def expand(value):
+                if isinstance(value, dict):
+                    return {key: expand(child) for key, child in value.items()}
+                return os.path.expandvars(value) if isinstance(value, str) else value
+            settings = expand(settings)
             return cls(
                 **{f.name: settings[f.name] for f in fields(cls) if f.name in settings}
             )

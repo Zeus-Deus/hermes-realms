@@ -85,13 +85,18 @@ class Degraded:
 
     def middleware(self, *, tool_name, args, next_call, **context):
         try:
+            if tool_name == "terminal" and "target" in args:
+                return json.dumps(self.load_error())
+            from hermes_constants import get_hermes_home
+            if Path(get_hermes_home()).resolve() != self.home:
+                return json.dumps(self.storage_error())
             aliases, owners = self.snapshot()
             identity = [(key, context.get(key)) for key in IDENTITY if context.get(key)]
             if not identity:
                 # Without an identity the caller could be any conversation.
                 blocked = bool(owners)
             else:
-                blocked = any(
+                blocked = (bool(owners) and not all((key, value) in aliases for key, value in identity)) or any(
                     aliases.get((key, value)) in owners or (key in SESSION_KEYS and value in owners)
                     for key, value in identity)
         except Exception:

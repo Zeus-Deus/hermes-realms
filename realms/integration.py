@@ -204,7 +204,7 @@ class OwnershipStore:
                     ).fetchone()
                 )
             }
-            if len(owners) > 1:
+            if len(owners) > 1 or (parent_owner and owners and owners != {parent_owner}):
                 raise OwnerError("Conflicting session owners")
             owner = next(iter(owners)) if owners else (parent_owner or values["session_id"])
             fresh = session_origin == "fresh"
@@ -624,6 +624,21 @@ class RealmIntegration:
                 )
             }
         )
+
+    def compacted(self, *, session_id, old_session_id, **context):
+        if not old_session_id or session_id == old_session_id:
+            return
+        self.owners.identifiers({"session_id": session_id})
+        with self.owners.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            old = db.execute("SELECT owner FROM aliases WHERE kind='session_id' AND value=?",
+                             (old_session_id,)).fetchone()
+            new = db.execute("SELECT owner FROM aliases WHERE kind='session_id' AND value=?",
+                             (session_id,)).fetchone()
+            if not old or (new and old != new):
+                raise OwnerError("Compaction ownership mismatch")
+            db.execute("INSERT OR IGNORE INTO aliases(kind,value,owner) VALUES ('session_id',?,?)",
+                       (session_id, old[0]))
 
     def records(self, owner):
         return [

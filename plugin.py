@@ -5,14 +5,16 @@ import shlex
 from pathlib import Path
 
 from hermes_constants import get_hermes_home
-from hermes_cli.session_execution import SessionExecutionError
 import runpy
 import sys
 
-_load_runtime = runpy.run_path(str(Path(__file__).resolve().parent / "realms/_binding.py"))["load_runtime"]
-_integration = _load_runtime("integration")
-get_integration = _integration.get_integration
+def _load_runtime(name):
+    binding = Path(__file__).resolve().parent / "realms/_binding.py"
+    return runpy.run_path(str(binding))["load_runtime"](name)
 
+
+def get_integration(home):
+    return _load_runtime("integration").get_integration(home)
 
 
 SCHEMA = {
@@ -96,28 +98,47 @@ def _register_degraded(ctx, exc):
 
 
 def register(ctx):
+    # Probe dependencies and all required context methods before publishing
+    # any executable entry point. Unsupported hosts get the guard, not tools.
     try:
+        for method in ("register_cli_command", "register_tool", "register_command", "register_hook",
+                       "register_middleware", "on_unload", "register_skill"):
+            if not callable(getattr(ctx, method, None)):
+                raise RuntimeError("Missing plugin capability: " + method)
         cli = _load_runtime("cli")
-        ctx.register_cli_command(
-            "realms", "Manage private Linux desktops and explicitly install their driver",
-            cli.configure_parser, cli.run,
-        )
+        status_text = _load_runtime("status_text")
         service = get_integration(get_hermes_home())
     except Exception as exc:
         _register_degraded(ctx, exc)
         return
 
+    # A host rolls back registrations if register raises. Keep a working
+    # denial even if an optional registration fails midway through activation.
+    active = False
+    def guard(*, tool_name, args, next_call, **identity):
+        if not active:
+            return json.dumps({"error": "Realms registration incomplete; execution paused"})
+        try:
+            return service.execution_middleware(tool_name=tool_name, args=args, next_call=next_call, **identity)
+        except Exception:
+            return json.dumps({"error": "Realm authority unavailable; execution paused"})
+    ctx.register_middleware("tool_execution", guard)
+
     def run(raw, identity):
         try:
-            return service.command(raw, **identity)
+            if not active or Path(get_hermes_home()).resolve() != service.home:
+                raise PermissionError("Realm profile unavailable")
+            # Resolve dispatch metadata, never enroll an owner from an action.
+            keys = {k: identity.get(k) for k in ("session_id", "task_id")}
+            service.owners.resolve(**keys)
+            return service.command(raw, **keys, _agent=bool(identity.get("_agent")),
+                                   platform=identity.get("platform"))
         except Exception as exc:
             return {
                 "error": str(exc)
-                if isinstance(exc, (ValueError, PermissionError, SessionExecutionError))
+                if isinstance(exc, (ValueError, PermissionError, RuntimeError))
                 else "Realm operation failed; host fallback is disabled."
             }
-
-    status_text = _load_runtime("status_text")
 
     def command(raw, **identity):
         # A person reads one line for on/off/status/stop/size; --json (and every other action)
@@ -131,40 +152,30 @@ def register(ctx):
         identity["_agent"] = True
         return json.dumps(run(_raw_command(args), identity))
 
-    # A missing optional driver must not hide its own management/setup tools.
-    ctx.register_tool("realm", "realms", SCHEMA, tool, check_fn=lambda: sys.platform == "linux")
-    ctx.register_command(
-        "realm",
-        command,
-        description="Private desktop: on [omarchy], off, status, review permissions (review unused: all earlier chats with no Realm use), size, stop, repair, watch, shot, push, pull",
-    )
-    ctx.register_hook("pre_tool_call", service.pre_tool)
-    ctx.register_middleware("tool_execution", service.execution_middleware)
-    ctx.register_hook("on_session_identity", service.bind)
-    ctx.register_hook("on_session_start", service.bind)
-    ctx.register_hook("on_session_finalize", service.finalize)
-    ctx.register_hook("on_session_reset", service.reset)
-    continuation = _load_runtime("setup_continuation")
-    ctx.register_hook("on_session_identity", lambda **kw: continuation.capture_source(service, **kw))
-    ctx.register_hook("on_session_idle", lambda **kw: continuation.deliver(service, **kw))
-    ctx.on_unload(service.unload)
-    if hasattr(ctx, "register_footer_item"):
-        # Classic CLI footer: this chat's realm with watch / view / shot / stop keys. Hosts
-        # without the footer API simply skip it.
-        footer = _load_runtime("footer").FooterItem(service)
-        ctx.register_footer_item("realm", snapshot=footer.snapshot, on_action=footer.on_action)
-    from tools.computer_use.targets import register_target_resolver
-    from tools.terminal_targets import register_terminal_target_resolver
-    service._target_disposers.append(register_target_resolver(
-        "hermes-realms", service.computer_use_context, hermes_home=service.home,
-        selector=service.select_computer_use_target,
-    ))
-    service._target_disposers.append(register_terminal_target_resolver(
-        "realm", service.terminal_context, hermes_home=service.home,
-        selector=service.select_terminal_target,
-    ))
-    ctx.register_skill(
-        "realms",
-        Path(__file__).resolve().parent / "skills/realms/SKILL.md",
-        description="Choose private realm versus explicit host desktop and manage its lifetime.",
-    )
+    def lifecycle(callback):
+        def scoped(**kw):
+            if active and Path(get_hermes_home()).resolve() == service.home:
+                return callback(**kw)
+        return scoped
+
+    try:
+        ctx.register_cli_command("realms", "Manage private desktops", cli.configure_parser, cli.run)
+        ctx.register_tool("realm", "realms", SCHEMA, tool, check_fn=lambda: sys.platform == "linux")
+        ctx.register_command("realm", command, description="Manage this chat's private desktop; /realm status")
+        ctx.register_hook("on_session_open", lifecycle(lambda session_id, reason, **kw:
+                          service.bind(session_id=session_id, stored_session_id=session_id,
+                                       session_origin="fresh" if reason == "create" else None)))
+        ctx.register_hook("on_session_start", lifecycle(lambda session_id, **kw: service.bind(session_id=session_id)))
+        ctx.register_hook("subagent_start", lifecycle(lambda parent_session_id, child_session_id, **kw:
+                          service.bind(session_id=child_session_id, parent_session_id=parent_session_id)))
+        ctx.register_hook("post_compaction", lifecycle(service.compacted))
+        ctx.register_hook("on_session_finalize", lifecycle(lambda session_id, **kw: service.finalize(session_id=session_id)))
+        ctx.register_hook("on_session_reset", lifecycle(service.reset))
+        ctx.on_unload(service.unload)
+        ctx.register_skill("realms", Path(__file__).resolve().parent / "skills/realms/SKILL.md",
+                           description="Use a private desktop without changing ordinary tools.")
+        active = True
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Realms activation incomplete; execution paused")
+

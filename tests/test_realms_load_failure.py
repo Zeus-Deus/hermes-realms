@@ -84,9 +84,9 @@ def test_missing_dependency_pauses_only_realm_conversations_and_names_the_cause(
 
     # A conversation with no Realm state, and one Hermes has never seen, keep working.
     assert call("load_failure_probe", session_id="plain") == {"executed": True}
-    assert call("load_failure_probe", session_id="never-seen") == {"executed": True}
+    assert call("load_failure_probe", session_id="never-seen")["error_code"] == "realms_load_failed"
     assert call("terminal", {"command": "true"}, session_id="plain").get("error_code") != "realms_load_failed"
-    assert len(effects) == 2
+    assert len(effects) == 1
 
     # Conversations recorded as using a Realm fail closed with the real cause.
     for identity in ({"session_id": "in-realm"}, {"session_id": "other", "task_id": "in-realm-subagent"},
@@ -97,7 +97,7 @@ def test_missing_dependency_pauses_only_realm_conversations_and_names_the_cause(
             assert "No module named 'yaml'" in result["error"]
             assert "hermes pm repair" in result["error"]
             assert "permission storage" not in result["error"]
-    assert len(effects) == 2
+    assert len(effects) == 1
 
     # The realm tool and every /realm command answer with the cause instead of a storage error.
     command = get_plugin_command_handler("realm")
@@ -155,8 +155,8 @@ def test_pre_upgrade_store_schema_is_read_without_migration(tmp_path, monkeypatc
     for session in ("old-realm", "old-plain"):
         result = json.loads(model_tools.handle_function_call("load_failure_probe", {}, session_id=session))
         assert result["error_code"] == "realms_load_failed", (session, result)
-    assert json.loads(model_tools.handle_function_call("load_failure_probe", {}, session_id="never-seen")) == {"executed": True}
-    assert effects == [None]
+    assert json.loads(model_tools.handle_function_call("load_failure_probe", {}, session_id="never-seen"))["error_code"] == "realms_load_failed"
+    assert effects == []
     assert (home / "realms/sessions.sqlite3").read_bytes() == before
 
 

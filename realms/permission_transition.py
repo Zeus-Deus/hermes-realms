@@ -35,6 +35,9 @@ def middleware(service, *, tool_name, args, next_call, session_id=None, task_id=
         from hermes_constants import get_hermes_home
         if Path(get_hermes_home()).resolve() != service.home:
             raise OwnerError("Profile ownership mismatch")
+        if tool_name == "terminal" and "target" in args:
+            return json.dumps({"error_code": "realms_private_tool_required",
+                               "error": "Nothing ran. Use realm_terminal for a private command."})
         if session_id and service.owners.resolve(allow_missing=True, session_id=session_id) is None:
             # Denied exactly as before, but say why: not an earlier chat awaiting review.
             return json.dumps({"error": UNBOUND, "error_code": "realms_session_unbound"})
@@ -46,6 +49,12 @@ def middleware(service, *, tool_name, args, next_call, session_id=None, task_id=
             service.owners.bind(session_id=session_id, task_id=task_id)
         owner = service.owners.resolve(session_id=session_id, task_id=task_id)
         state = service.owners.permission(owner)["state"]
+        if state in ("optional", "legacy-host") and tool_name == "computer_use" and (
+                service.owners.mode(owner, service.manager.config.default_mode) == "realm"
+                or service.owners.kind(owner, None) or service.owners.requested_kind(owner)
+                or _resources(service, owner) or state == "legacy-host"):
+            return json.dumps({"error_code": "realms_private_tool_required",
+                               "error": "Physical desktop access refused. Use realm_computer."})
         allowed = state in ("optional", "legacy-host") or tool_name in DISCOVERY or (
             tool_name == "realm" and args == {"action": "status"})
     except OwnerError:
@@ -108,7 +117,6 @@ def _resources(service, owner, *, include_record=False):
 
 def prepare(service, owner, identity):
     import hashlib
-    from hermes_cli.session_execution import resolve_session_execution_context
     if service.owners.resolve(**identity) != owner:
         raise OwnerError("Permission review ownership changed")
     permission = service.owners.permission(owner)
@@ -116,9 +124,10 @@ def prepare(service, owner, identity):
         raise OwnerError("Permission review already accepted; refresh status")
     if permission["contract"] not in (None, "legacy-held-v0"):
         raise OwnerError("Permission metadata is unrecognized or belongs to another profile; recover the original ownership store")
-    for alias in (owner, *service.owners.aliases(owner)):
-        if resolve_session_execution_context(session_id=alias) is not None:
-            raise OwnerError("Legacy execution is still attached. Finish/export legacy work and reopen on the new runtime; no lease was removed.")
+    resources = _resources(service, owner)
+    if resources or permission["stored_mode"] == "realm" or service.owners.kind(owner, None) or service.owners.requested_kind(owner):
+        raise OwnerError("Recorded legacy Realm use: this backend cannot verify old execution has retired. "
+                         "Export work and complete review on the original runtime before switching.")
     target_state = {"host": "disabled", "realm": "selected"}.get(permission["stored_mode"], "unselected")
     new_mode = permission["stored_mode"] if permission["stored_mode"] is not None else "ask"
     text = (
