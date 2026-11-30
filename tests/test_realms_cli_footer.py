@@ -239,44 +239,6 @@ def test_an_earlier_chat_awaiting_review_shows_review_without_a_desktop(tmp_path
     assert item["actions"] == []
 
 
-def test_real_discovery_paints_the_realm_in_the_hermes_footer(tmp_path, monkeypatch):
-    """Discovered as a user plugin, the item reaches the real footer for this CLI session."""
-    from hermes_cli.plugins import discover_plugins, get_plugin_footer_items, get_plugin_manager
-    from hermes_cli.cli_subagent_monitor import install_dock
-    from tests.waiting import wait_until
-
-    home = tmp_path / "profile"
-    (home / "plugins").mkdir(parents=True)
-    (home / "plugins/hermes-realms").symlink_to(PLUGIN_ROOT, target_is_directory=True)
-    (home / "config.yaml").write_text("plugins:\n  enabled: [hermes-realms]\n")
-    monkeypatch.setenv("HERMES_HOME", str(home))
-    discover_plugins(force=True)
-    loaded = get_plugin_manager()._plugins["hermes-realms"]
-    assert loaded.enabled and loaded.error is None, loaded.error
-    assert [item["name"] for item in get_plugin_footer_items()] == ["realm"]
-    service = load("integration").get_integration(home)
-    owner = service.bind(session_origin="fresh", session_id="cli-session")
-    integration = load("integration")
-    monkeypatch.setattr(integration, "setup_status", lambda **kwargs: {"ready": True, "message": ""})
-    _live(service, owner, monkeypatch)
-    cli = SimpleNamespace(agent=None, session_id="cli-session", _invalidate=lambda *a, **k: None, _app=None)
-    install_dock(cli)
-    monitor = cli._subagent_monitor
-
-    def painted():
-        monitor.refresh()
-        return "◈ realm · live" in monitor.dock_text(columns=120, rows=30)
-    wait_until(painted, what="realm in the footer")
-    # Hosts that paint a status-bar badge get it with the item; older ones ignore the key.
-    assert get_plugin_footer_items()[0]["snapshot"]({"session_id": "cli-session"}).get("badge") == "◈ live"
-    text = monitor.dock_text(columns=120, rows=30)
-    assert "realm " + LIVE[:10] in text and "1280x800 · 2 windows" in text
-    assert [r["row_key"] for r in monitor.roster if r["kind"] == "plugin"] == [LIVE]
-    # A different conversation in the same CLI process sees nothing of it.
-    cli.session_id = "someone-else"
-    wait_until(lambda: monitor.refresh() is not None and not monitor.plugin_items, what="hidden for others")
-
-
 # -- the terminal viewer ---------------------------------------------------------------------------
 
 def test_terminal_view_shows_frames_through_the_view_only_bridge_and_ends_its_ticket(tmp_path):

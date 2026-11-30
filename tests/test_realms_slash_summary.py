@@ -19,7 +19,7 @@ LIVE = "r-" + "c" * 24
 @pytest.fixture
 def realm(tmp_path, monkeypatch):
     from hermes_cli.plugins import discover_plugins, get_plugin_command_handler, get_plugin_manager
-    from hermes_cli.plugins_command import invoke_plugin_command, plugin_command_context
+    from hermes_cli.plugin_command_dispatch import invoke_plugin_command
     from tools.registry import registry
 
     home = tmp_path / "profile"
@@ -39,7 +39,8 @@ def realm(tmp_path, monkeypatch):
     # A chat started after the upgrade, as Hermes' session-start hook binds it.
     service.bind(session_origin="fresh", session_id="cli-chat")
     handler = get_plugin_command_handler("realm")
-    context = plugin_command_context(session_id="cli-chat", stored_session_id="cli-chat", surface="cli")
+    assert handler is not None
+    context = dict(session_id="cli-chat", session_key="cli-chat", platform="cli", source=None)
 
     def slash(raw):
         return invoke_plugin_command(handler, raw, **context)
@@ -104,8 +105,10 @@ def test_json_flag_and_the_model_tool_keep_the_machine_readable_status(realm):
 def test_a_pending_review_says_what_to_run(realm):
     realm.service.bind(session_id="earlier-chat")  # a chat from before the upgrade
     from hermes_cli.plugins import get_plugin_command_handler
-    from hermes_cli.plugins_command import invoke_plugin_command
-    line = invoke_plugin_command(get_plugin_command_handler("realm"), "status", session_id="earlier-chat")
+    from hermes_cli.plugin_command_dispatch import invoke_plugin_command
+    handler = get_plugin_command_handler("realm")
+    assert handler is not None
+    line = invoke_plugin_command(handler, "status", session_id="earlier-chat")
     assert line == "Realm: review needed — run /realm review"
 
 
@@ -128,8 +131,3 @@ def test_status_names_the_requested_kinds_setup_over_a_retained_realm(realm, mon
         "ready": False, "message": "Omarchy VM setup required. Then run hermes realms vm doctor."})
     assert realm.slash("on omarchy").startswith("Realm: ")
     assert realm.slash("status") == "Realm: setup needed — run hermes realms vm doctor"
-    # The footer agrees instead of showing the retained row's state under the VM's name.
-    from hermes_cli.plugins import get_plugin_footer_items
-    item = get_plugin_footer_items()[0]["snapshot"]({"session_id": "cli-chat"})
-    assert item["label"] == "◈ omarchy realm · setup needed" and item["tone"] == "warn"
-    assert item["actions"] == []

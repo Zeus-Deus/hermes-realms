@@ -26,6 +26,11 @@ other = [manifest_key(m) for m in collect_directory_manifests() if m.name != 'he
 foreign = types.ModuleType('realms')
 sys.modules['realms'] = foreign
 Path('realms.py').write_text("raise AssertionError('project runtime imported')")
+# The official source distribution discovers its own version with git. Warm
+# host bootstrap/provenance before fencing plugin registration and parsing.
+from hermes_cli.main import _build_cli_parser
+from hermes_cli.version_info import get_version_info
+get_version_info()
 def no_process_or_network(event, args):
     if event in ('subprocess.Popen', 'os.system', 'os.posix_spawn', 'socket.bind', 'socket.connect'):
         raise AssertionError('parser must not launch processes or network: ' + event)
@@ -44,8 +49,14 @@ assert sys.modules['realms'] is foreign
 assert sys.path == before
 '''
     env = {key: os.environ[key] for key in ("LANG", "TZ") if key in os.environ}
-    # No systemd, desktop tools, or other executable can be found in this lane.
-    env.update(PATH=str(tmp_path / "no-executables"), HOME=str(tmp_path),
+    # Only the host version probe can find git. No target executable is on PATH.
+    import shutil
+    binaries = tmp_path / "bin"
+    binaries.mkdir()
+    git = shutil.which("git")
+    assert git
+    (binaries / "git").symlink_to(git)
+    env.update(PATH=str(binaries), HOME=str(tmp_path),
                HERMES_HOME=str(tmp_path / "profile"), PYTHONPATH=str(ROOT))
     install_user_plugin(tmp_path / "profile")
     result = subprocess.run([sys.executable, "-c", code], cwd=tmp_path,

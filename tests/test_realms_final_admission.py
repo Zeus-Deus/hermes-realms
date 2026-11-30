@@ -14,12 +14,11 @@ pytestmark = pytest.mark.platforms("linux")
 
 
 @pytest.mark.parametrize('state', ['cold', 'stopped'])
-@pytest.mark.parametrize('transition', ['none', 'config', 'provider'])
+@pytest.mark.parametrize('transition', ['none', 'config', 'revocation'])
 def test_real_vm_late_prelaunch_authority(owned, monkeypatch, state, transition):
     from realms_test_paths import runtime
     SessionExecutionContext = runtime("target_contexts").PrivateLaunch
     SessionExecutionError = runtime("target_contexts").SessionExecutionError
-    from tools.terminal_targets import register_terminal_target_resolver, select_terminal_target
     manager, _, compute = owned
     fresh(owned, monkeypatch, start=False)
     monkeypatch.setenv('HERMES_HOME', str(manager.home))
@@ -33,15 +32,14 @@ def test_real_vm_late_prelaunch_authority(owned, monkeypatch, state, transition)
     load('bridge').get_profile_viewer(manager.home)
     monkeypatch.setattr(load('integration'), 'vm_setup_status', lambda *_: {'ready': True})
     monkeypatch.setitem(load('target_contexts')._BUILDERS, 'omarchy-vm', lambda *a: SessionExecutionContext())
-    disposers = [register_terminal_target_resolver('late-review', service.terminal_context, selector=service.select_terminal_target)]
-    selection = select_terminal_target('late-review', command='true', session_id=owner)
+    selection = service.select_terminal_target(command='true', session_id=owner)
     events = []
     def transition_now():
         events.append('late-prerequisite')
         if transition == 'config':
             (manager.home / 'config.yaml').write_text('plugins:\n  realms:\n    size: 1280x720\n')
-        elif transition == 'provider':
-            disposers.append(register_terminal_target_resolver('late-review', service.terminal_context, selector=service.select_terminal_target))
+        elif transition == 'revocation':
+            service.owners.setup_generation(owner, revoke=True)
     if state == 'cold':
         original = manager._clone_base
         def clone(*a):
@@ -78,12 +76,10 @@ def test_real_vm_late_prelaunch_authority(owned, monkeypatch, state, transition)
             monkeypatch.setattr(manager, '_clone_base', original if state == 'cold' else manager._clone_base)
             if state == 'stopped':
                 monkeypatch.setattr(manager, '_free_port', original)
-            select_terminal_target('late-review', command='true', session_id=owner).realize().check()
+            service.select_terminal_target(command='true', session_id=owner).realize().check()
             current = manager.registry.records()[0]
             assert (disk.read_bytes(), disk.stat().st_ino, current['id']) == saved
     finally:
-        for dispose in disposers:
-            dispose()
         load('target_contexts').release_targets(service, owner)
         load('bridge').close_profile_viewer(manager.home)
 
@@ -115,19 +111,17 @@ def test_readonly_store_never_creates_wal_sidecars(tmp_path, monkeypatch, kind):
     assert after == before, sorted(after.keys() - before.keys())
 
 
-@pytest.mark.parametrize('transition', ['none', 'config', 'provider'])
+@pytest.mark.parametrize('transition', ['none', 'config', 'revocation'])
 def test_real_regular_late_prelaunch_authority(tmp_path, monkeypatch, transition):
     from realms_test_paths import runtime
     SessionExecutionError = runtime("target_contexts").SessionExecutionError
-    from tools.terminal_targets import register_terminal_target_resolver, select_terminal_target
     home = tmp_path / 'profile'
     monkeypatch.setenv('HERMES_HOME', str(home))
     service = load('integration').get_integration(home)
     owner = service.bind(session_origin='fresh', session_id='regular-owner')
     load('bridge').get_profile_viewer(home)
     monkeypatch.setattr(load('integration'), 'setup_status', lambda **kw: {'ready': True})
-    disposers = [register_terminal_target_resolver('regular-late-review', service.terminal_context, selector=service.select_terminal_target)]
-    selection = select_terminal_target('regular-late-review', command='true', session_id=owner)
+    selection = service.select_terminal_target(command='true', session_id=owner)
     # /run is private tmpfs in the reviewed bwrap runner, not the host /run.
     Path('/run/user/' + str(os.getuid())).mkdir(parents=True, exist_ok=True)
     workspace = load('workspace')
@@ -138,8 +132,8 @@ def test_real_regular_late_prelaunch_authority(tmp_path, monkeypatch, transition
         events.append('workspace-prepared')
         if transition == 'config':
             (home / 'config.yaml').write_text('plugins:\n  realms:\n    size: 1280x720\n')
-        elif transition == 'provider':
-            disposers.append(register_terminal_target_resolver('regular-late-review', service.terminal_context, selector=service.select_terminal_target))
+        elif transition == 'revocation':
+            service.owners.setup_generation(owner, revoke=True)
         return result
     monkeypatch.setattr(workspace, 'create', create)
     class LaunchWitness(Exception):
@@ -157,24 +151,20 @@ def test_real_regular_late_prelaunch_authority(tmp_path, monkeypatch, transition
             pass
         assert events == (['workspace-prepared', 'compute-launch'] if transition == 'none' else ['workspace-prepared']), events
     finally:
-        for dispose in disposers:
-            dispose()
         load('target_contexts').release_targets(service, owner)
         load('bridge').close_profile_viewer(home)
 
 
-@pytest.mark.parametrize('transition', ['none', 'config', 'provider'])
+@pytest.mark.parametrize('transition', ['none', 'config', 'revocation'])
 def test_real_regular_refusal_retains_and_retries(tmp_path, monkeypatch, transition):
     from realms_test_paths import runtime
     SessionExecutionError = runtime("target_contexts").SessionExecutionError
-    from tools.terminal_targets import register_terminal_target_resolver, select_terminal_target
     home = tmp_path / 'profile'
     monkeypatch.setenv('HERMES_HOME', str(home))
     service = load('integration').get_integration(home)
     owner = service.bind(session_origin='fresh', session_id='regular-owner')
     load('bridge').get_profile_viewer(home)
     monkeypatch.setattr(load('integration'), 'setup_status', lambda **kw: {'ready': True})
-    disposers = [register_terminal_target_resolver('regular-late-review', service.terminal_context, selector=service.select_terminal_target)]
     # /run is private tmpfs in the reviewed bwrap runner, not the host /run.
     Path('/run/user/' + str(os.getuid())).mkdir(parents=True, exist_ok=True)
     workspace = load('workspace')
@@ -187,8 +177,8 @@ def test_real_regular_refusal_retains_and_retries(tmp_path, monkeypatch, transit
         events.append('workspace-prepared')
         if transition == 'config':
             (home / 'config.yaml').write_text('plugins:\n  realms:\n    size: 1280x720\n')
-        elif transition == 'provider':
-            disposers.append(register_terminal_target_resolver('regular-late-review', service.terminal_context, selector=service.select_terminal_target))
+        elif transition == 'revocation':
+            service.owners.setup_generation(owner, revoke=True)
         return result
     class LaunchWitness(Exception):
         pass
@@ -201,7 +191,7 @@ def test_real_regular_refusal_retains_and_retries(tmp_path, monkeypatch, transit
     # Seed a retained workspace through the real start/cleanup, intercepting only
     # the launch. This is an explicit failed compute attempt, not fabricated state.
     with pytest.raises(LaunchWitness):
-        select_terminal_target('regular-late-review', command='true', session_id=owner).realize()
+        service.select_terminal_target(command='true', session_id=owner).realize()
     kept = service.manager.registry.records()[0]
     assert kept['status'] == 'stopped'
     workspace_path = Path(kept['workspace_dir'])
@@ -210,7 +200,7 @@ def test_real_regular_refusal_retains_and_retries(tmp_path, monkeypatch, transit
     saved = marker.read_bytes(), marker.stat().st_ino, kept['id']
     events.clear()
     monkeypatch.setattr(load('manager'), 'atomic_json', create)
-    selection = select_terminal_target('regular-late-review', command='true', session_id=owner)
+    selection = service.select_terminal_target(command='true', session_id=owner)
     try:
         try:
             selection.realize()
@@ -223,9 +213,7 @@ def test_real_regular_refusal_retains_and_retries(tmp_path, monkeypatch, transit
         (home / 'config.yaml').unlink(missing_ok=True)
         monkeypatch.setattr(load('manager'), 'atomic_json', original)
         with pytest.raises(LaunchWitness):
-            select_terminal_target('regular-late-review', command='true', session_id=owner).realize()
+            service.select_terminal_target(command='true', session_id=owner).realize()
     finally:
-        for dispose in disposers:
-            dispose()
         load('target_contexts').release_targets(service, owner)
         load('bridge').close_profile_viewer(home)

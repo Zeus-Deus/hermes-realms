@@ -12,11 +12,6 @@ PLUGIN = PLUGIN_ROOT
 
 @pytest.fixture(params=["realm", "omarchy-vm"])
 def repair_fixture(tmp_path, monkeypatch, request):
-    from hermes_cli.session_execution import (
-        SessionExecutionContext, register_session_execution_context,
-        resolve_session_execution_context, remove_session_execution_context,
-    )
-    from tools.computer_use import tool
 
     home = tmp_path / "profile"
     monkeypatch.setenv("HERMES_HOME", str(home))
@@ -43,14 +38,9 @@ def repair_fixture(tmp_path, monkeypatch, request):
     leases = {}
     for who, purpose in ((owner, "cua"), (owner, "terminal"), (foreign, "cua")):
         sid = who + ":" + purpose
-        register_session_execution_context(sid, SessionExecutionContext(env_set={"KEPT": sid}))
-        lease = resolve_session_execution_context(session_id=sid)
+        lease = contexts.Lease(contexts.PrivateLaunch(env_set={"KEPT": sid}))
         leases[who, purpose] = lease
         service._target_contexts[who, request.param, purpose] = (record["id"], record["generation"], lease)
-    register_session_execution_context(owner, SessionExecutionContext(env_set={"PARENT": "kept"}), task_ids=["parent-task"])
-    parent = resolve_session_execution_context(session_id=owner)
-    retired = []
-    monkeypatch.setattr(tool, "release_computer_use_execution_context", retired.append)
     def forbidden(*a, **k):
         pytest.fail("CUA repair must not start/stop the resource")
     monkeypatch.setattr(service.manager, "start", forbidden)
@@ -61,13 +51,12 @@ def repair_fixture(tmp_path, monkeypatch, request):
     authority = load("bridge").get_profile_viewer(home).authority
     try:
         yield SimpleNamespace(service=service, owner=owner, foreign=foreign, record=record,
-                              leases=leases, parent=parent, retired=retired, tools=tools,
+                              leases=leases, tools=tools,
                               commands=commands, authority=authority, contexts=contexts)
     finally:
         service._attachments.clear()
         contexts.release_targets(service, owner)
         contexts.release_targets(service, foreign)
-        remove_session_execution_context(owner)
         for callback in teardown:
             callback()
 
@@ -75,7 +64,6 @@ def repair_fixture(tmp_path, monkeypatch, request):
 @pytest.mark.platforms("linux")
 @pytest.mark.parametrize("surface", ["tool", "slash"])
 def test_repair_invalidates_only_owners_cua_lease(repair_fixture, surface):
-    from hermes_cli.session_execution import SessionExecutionError, resolve_session_execution_context
     f = repair_fixture
     schema, handler = f.tools["realm"]
     identity = {"session_id": f.owner, "task_id": "parent-task"}
@@ -85,13 +73,12 @@ def test_repair_invalidates_only_owners_cua_lease(repair_fixture, surface):
     assert "repair" in schema["parameters"]["properties"]["action"]["enum"]
     assert result["message"] == "CUA connection reset; next computer-use reconnects"
     cua = f.leases[f.owner, "cua"]
-    with pytest.raises(SessionExecutionError):
+    with pytest.raises(f.contexts.SessionExecutionError):
         cua.check()
-    assert f.retired == [cua]
+    assert (f.owner, f.service.kind(f.owner), "cua") not in f.service._target_contexts
     f.leases[f.owner, "terminal"].check()
     f.leases[f.foreign, "cua"].check()
-    f.parent.check()
-    assert resolve_session_execution_context(session_id=f.owner, task_id="parent-task") is f.parent
+    assert f.service.owners.resolve(task_id="parent-task") == f.owner
     assert f.service._attachments[f.owner][2] == f.record["id"]
 
 
@@ -116,8 +103,7 @@ def test_repair_refusal_preserves_all_leases(repair_fixture, monkeypatch, refusa
         identity["task_id"] = "foreign-task"
     result = json.loads(f.commands["realm"](raw, **identity))
     assert result.get("error"), result
-    assert not f.retired
-    for lease in (*f.leases.values(), f.parent):
+    for lease in f.leases.values():
         lease.check()
 
 
@@ -153,4 +139,4 @@ def test_shot_fences_human_control_and_discards_revoked_pixels(repair_fixture, m
         assert not list(f.service.manager.registry.root.glob("shot-*"))
     assert len(captured) == (0 if transition == "held" else 1)
     assert f.service.pre_tool(tool_name="terminal", args={"command": "pwd"}, session_id=f.owner) is None
-    f.parent.check()
+    assert f.service.owners.resolve(task_id="parent-task") == f.owner

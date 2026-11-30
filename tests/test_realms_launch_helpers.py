@@ -10,11 +10,10 @@ pytestmark = pytest.mark.platforms("linux")
 
 @pytest.mark.parametrize('stage', ['owner-receipt', 'script-env'])
 @pytest.mark.parametrize('state', ['cold', 'stopped'])
-@pytest.mark.parametrize('transition', ['none', 'config', 'manager', 'provider', 'control'])
+@pytest.mark.parametrize('transition', ['none', 'config', 'manager', 'revocation', 'control'])
 def test_final_helper_admission(owned, monkeypatch, stage, state, transition):
     from realms_test_paths import runtime
     SessionExecutionError = runtime("target_contexts").SessionExecutionError
-    from tools.terminal_targets import register_terminal_target_resolver, select_terminal_target
     manager, _, _ = owned
     fresh(owned, monkeypatch, start=False)
     monkeypatch.setenv('HERMES_HOME', str(manager.home))
@@ -27,13 +26,11 @@ def test_final_helper_admission(owned, monkeypatch, stage, state, transition):
         manager.stop(initial['id'])
     load('bridge').get_profile_viewer(manager.home)
     monkeypatch.setattr(load('integration'), 'vm_setup_status', lambda *_: {'ready': True})
-    dispose = register_terminal_target_resolver('helper-test', service.terminal_context, selector=service.select_terminal_target)
-    selected = select_terminal_target('helper-test', command='true', session_id=owner)
+    selected = service.select_terminal_target(command='true', session_id=owner)
     lifetime = load('vm_owner_lifetime')
     vm = load('vm_manager')
     monkeypatch.setattr(manager, '_launch', vm.VmManager._launch.__get__(manager))
     events = []
-    disposers = [dispose]
     def change():
         events.append('prepared')
         if transition == 'config':
@@ -41,8 +38,8 @@ def test_final_helper_admission(owned, monkeypatch, stage, state, transition):
         elif transition == 'manager':
             from dataclasses import replace
             manager.config = replace(manager.config, size='1280x720')
-        elif transition == 'provider':
-            disposers.append(register_terminal_target_resolver('helper-test', service.terminal_context, selector=service.select_terminal_target))
+        elif transition == 'revocation':
+            service.owners.setup_generation(owner, revoke=True)
         elif transition == 'control':
             authority = load('viewer_state').ControlAuthority(manager.home / 'realms/viewer')
             record = manager.registry.records()[0]
@@ -79,6 +76,4 @@ def test_final_helper_admission(owned, monkeypatch, stage, state, transition):
             selected.realize()
         assert events == (['prepared', 'launch'] if transition == 'none' else ['prepared'])
     finally:
-        for dispose in disposers:
-            dispose()
         load('bridge').close_profile_viewer(manager.home)

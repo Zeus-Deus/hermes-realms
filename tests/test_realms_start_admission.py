@@ -14,7 +14,7 @@ pytestmark = pytest.mark.platforms("linux")
 
 @pytest.mark.parametrize("kind", ["realm", "omarchy-vm"])
 @pytest.mark.parametrize("state", ["cold", "stopped"])
-@pytest.mark.parametrize("transition", ["none", "config", "handback", "provider", "manager-config"])
+@pytest.mark.parametrize("transition", ["none", "config", "handback", "revocation", "manager-config"])
 def test_prerequisites_cannot_authorize_stale_start(tmp_path, monkeypatch, kind, state, transition):
     from realms_test_paths import runtime
     SessionExecutionContext = runtime("target_contexts").PrivateLaunch
@@ -47,9 +47,8 @@ def test_prerequisites_cannot_authorize_stale_start(tmp_path, monkeypatch, kind,
             from dataclasses import replace
             manager = service.vm if kind == "omarchy-vm" else service.manager
             manager.config = replace(manager.config, size="1280x720")
-        elif transition == "provider":
-            disposers.append(register_terminal_target_resolver("admission", service.terminal_context,
-                selector=service.select_terminal_target))
+        elif transition == "revocation":
+            service.owners.setup_generation(owner, revoke=True)
         return {"ready": True, "message": "inert prerequisites"}
     def start(o, *, before_allocate=None, before_start=None):
         if before_allocate:
@@ -66,10 +65,7 @@ def test_prerequisites_cannot_authorize_stale_start(tmp_path, monkeypatch, kind,
     monkeypatch.setattr(service.manager if kind == "realm" else service.vm, "start", start)
     monkeypatch.setitem(load("target_contexts")._BUILDERS, kind,
                         lambda *a: SessionExecutionContext(command_prefix=("/usr/bin/env",)))
-    from tools.terminal_targets import register_terminal_target_resolver, select_terminal_target
-    disposers = [register_terminal_target_resolver("admission", service.terminal_context,
-        selector=service.select_terminal_target)]
-    selection = select_terminal_target("admission", command="true", session_id="parent", task_id="task")
+    selection = service.select_terminal_target(command="true", session_id="parent", task_id="task")
     try:
         if transition == "none":
             selection.realize().check()
@@ -80,8 +76,6 @@ def test_prerequisites_cannot_authorize_stale_start(tmp_path, monkeypatch, kind,
             assert starts == []
         assert prepared == [True]
     finally:
-        for dispose in disposers:
-            dispose()
         load("target_contexts").release_targets(service, owner)
         load("bridge").close_profile_viewer(home)
 

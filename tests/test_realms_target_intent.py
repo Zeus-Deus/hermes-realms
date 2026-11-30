@@ -35,8 +35,7 @@ def test_target_request_survives_failed_setup_without_allocating_or_retargeting(
     assert reopened.status(owner)["requested_kind"] == requested
     other = reopened.bind(session_origin="fresh", session_id="another-parent")
     assert reopened.status(other)["requested"] is False
-    from hermes_cli.session_execution import resolve_session_execution_context
-    assert resolve_session_execution_context(session_id=owner, task_id="task") is None
+    assert not service._target_contexts and not reopened._target_contexts
 
 
 @pytest.mark.platforms("linux")

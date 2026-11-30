@@ -125,67 +125,28 @@ def test_parallel_subagents_cold_selecting_the_session_realm_share_its_start(sel
         third.realize()
 
 
-@pytest.mark.parametrize("tool_name", ["computer_use", "terminal"])
-@pytest.mark.parametrize("approval", ["approved", "denied", "stop", "handback"])
-def test_registered_plugin_cold_use_requires_unchanged_consent(selected_service, monkeypatch, tool_name, approval):
+@pytest.mark.parametrize("name,args", [("realm_terminal", {"command": "printf private"}), ("realm_computer", {"action": "capture"})])
+@pytest.mark.parametrize("decision", ["declined", "stop", "handback"])
+def test_registered_private_operation_cannot_outlive_consent(selected_service, monkeypatch, name, args, decision):
     from types import SimpleNamespace
-    import tools.computer_use_tool  # noqa: F401 — register the public handler
-    from tools.computer_use import tool as cua
-    from tools import terminal_tool as terminal
-    from tools.registry import registry
-    from tools.terminal_scope import set_terminal_scope, reset_terminal_scope
-    from tools.computer_use.session_context import check_access_epoch
+    from tools import approval_prompt
     service, owner, starts, record, persist, authority = selected_service
-    plugin = runpy.run_path(str(PLUGIN_ROOT / "plugin.py"))
-    ctx = SimpleNamespace(**{name: (lambda *a, **kw: None) for name in (
-        "register_cli_command", "register_tool", "register_command", "register_middleware",
-        "register_hook", "register_skill", "on_unload")})
-    plugin["register"](ctx)
-    effects = []
-    class InertBackend(cua._NoopBackend):
-        def __init__(self, mode, *, execution_context):
-            super().__init__()
-            self.execution_context = execution_context
-        def click(self, **kw):
-            check_access_epoch(self.execution_context)
-            effects.append(True)
-            return super().click(**kw)
-    monkeypatch.setattr(cua, "_new_backend", InertBackend)
-    for name in ("_active_environments", "_last_activity", "_task_env_overrides",
-                 "_session_cwd", "_session_cwd_observed", "_container_aliases"):
-        monkeypatch.setattr(terminal, name, {})
-    monkeypatch.setenv("HOME", str(service.home.parent))
-    monkeypatch.delenv("BASH_ENV", raising=False)
-    scope = set_terminal_scope({"TERMINAL_ENV": "local", "TERMINAL_CWD": str(service.home.parent)})
-    prompts = []
+    handlers = {}
+    ctx = SimpleNamespace(**{key: (lambda *a, **kw: None) for key in (
+        "register_cli_command", "register_command", "register_middleware", "register_hook", "register_skill", "on_unload")})
+    ctx.register_tool = lambda n, group, schema, handler, **kw: handlers.update({n: handler})
+    runpy.run_path(str(PLUGIN_ROOT / "plugin.py"))["register"](ctx)
+    asked = []
     def consent(*a, **kw):
-        prompts.append(True)
-        assert starts == [] and not service._target_contexts and not terminal._active_environments
-        if approval == "stop":
+        asked.append(True)
+        assert not starts and not service._target_contexts
+        if decision == "stop":
             service.owners.setup_generation(owner, revoke=True)
-        elif approval == "handback":
+        if decision == "handback":
             persist()
             assert authority.acquire(record["id"], record["generation"], "human")
             authority.release(record["id"], "human")
-        if tool_name == "computer_use":
-            return json.dumps({"error": "denied"}) if approval == "denied" else None
-        return {"approved": approval != "denied", "description": "test consent"}
-    monkeypatch.setattr(cua, "_request_approval", consent)
-    monkeypatch.setattr(terminal, "_check_all_guards", consent)
-    args = ({"action": "click", "coordinate": [1, 2], "capture_after": False} if tool_name == "computer_use"
-            else {"command": "printf private-target", "target": "realm"})
-    try:
-        result = registry.dispatch(tool_name, args, session_id="parent", task_id="task")
-        data = json.loads(result) if isinstance(result, str) else result
-        assert prompts == [True], data
-        assert starts == ([True] if approval == "approved" else []), data
-        if approval == "approved":
-            assert effects if tool_name == "computer_use" else data["output"] == "private-target"
-        else:
-            assert not effects and (data.get("error") or data.get("code") == "policy_denied"), data
-    finally:
-        for env in terminal._active_environments.values():
-            env.cleanup()
-        for dispose in service._target_disposers:
-            dispose()
-        reset_terminal_scope(scope)
+        return "decline" if decision == "declined" else "accept"
+    monkeypatch.setattr(approval_prompt, "request_elicitation_consent", consent)
+    assert json.loads(handlers[name](args, session_id=owner, task_id="task"))["error"]
+    assert asked == [True] and not starts

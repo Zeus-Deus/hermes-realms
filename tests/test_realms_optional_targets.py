@@ -31,17 +31,13 @@ def test_fresh_conversation_ordinary_tools_do_not_prepare_a_realm(tmp_path, monk
         task_id="ordinary-task",
     )
     assert result is None
-    from hermes_cli.session_execution import resolve_session_execution_context
-    assert resolve_session_execution_context(session_id=owner, task_id="ordinary-task") is None
+    assert not service._target_contexts
     assert service._vm is None
 
 
 @pytest.mark.platforms("linux")
 def test_starting_a_private_desktop_does_not_retarget_parent_tools(tmp_path, tmp_path_factory, monkeypatch):
     import socket
-    from hermes_cli.session_execution import (
-        remove_session_execution_context, resolve_session_execution_context,
-    )
 
     home = tmp_path / "agent-home"
     monkeypatch.setenv("HERMES_HOME", str(home))
@@ -67,20 +63,17 @@ def test_starting_a_private_desktop_does_not_retarget_parent_tools(tmp_path, tmp
         monkeypatch.setattr(service, "_valid", lambda *args: True)
         try:
             assert service.ready(owner)["id"] == record["id"]
-            assert resolve_session_execution_context(session_id=owner, task_id="parent-task") is None
+            assert not any(key[2] == "terminal" for key in service._target_contexts)
             cua = service.computer_use_context(session_id=owner, task_id="parent-task")
-            assert cua.session_id != owner
-            assert cua.context.computer_use.desktop_only
-            assert resolve_session_execution_context(session_id=owner, task_id="parent-task") is None
+            assert cua.context.computer_use.session_name == record["id"]
+            assert not any(key[2] == "terminal" for key in service._target_contexts)
         finally:
             load("target_contexts").release_targets(service, owner)
-            remove_session_execution_context(owner)
 
 
 @pytest.mark.platforms("linux")
 def test_plugin_exposes_management_and_cua_before_driver_setup(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from tools.computer_use import tool as cua_tool
     from tools.computer_use import cua_backend_driver
 
     home = tmp_path / "agent-home"
@@ -99,47 +92,34 @@ def test_plugin_exposes_management_and_cua_before_driver_setup(tmp_path, monkeyp
     try:
         plugin["register"](ctx)
         assert tools["realm"]["check_fn"]()
-        assert cua_tool.check_computer_use_requirements()
+        assert tools["realm_computer"]["check_fn"]()
         service = plugin["get_integration"](home)
         assert service._vm is None
         owner = service.bind(session_origin="fresh", session_id="disabled-parent", task_id="disabled-task")
         service.owners.set_mode(owner, "host")
-        from tools.terminal_targets import resolve_terminal_target
-        from hermes_cli.session_execution import SessionExecutionError
+        SessionExecutionError = load("target_contexts").SessionExecutionError
         with pytest.raises(SessionExecutionError, match="disabled"):
-            resolve_terminal_target("realm", command="pwd", session_id=owner, task_id="disabled-task")
+            service.select_terminal_target(command="pwd", session_id=owner, task_id="disabled-task")
     finally:
         for callback in teardown:
             callback()
-    assert not cua_tool.check_computer_use_requirements()
+    assert service._unloaded
 
 
 @pytest.mark.platforms("linux")
 @pytest.mark.parametrize("action", ["off", "stop"])
 def test_manual_target_actions_do_not_remove_an_unrelated_parent_context(tmp_path, monkeypatch, action):
-    from hermes_cli.session_execution import (
-        SessionExecutionContext, register_session_execution_context,
-        resolve_session_execution_context, remove_session_execution_context,
-    )
     home = tmp_path / "agent-home"
     monkeypatch.setenv("HERMES_HOME", str(home))
     service = load("integration").RealmIntegration(home)
     owner = service.bind(session_origin="fresh", session_id="parent", task_id="parent-task")
-    register_session_execution_context(owner, SessionExecutionContext(env_set={"EXISTING_CONTEXT": "kept"}))
-    previous = resolve_session_execution_context(session_id=owner)
-    try:
-        service.command(action, session_id=owner, task_id="parent-task")
-        assert resolve_session_execution_context(session_id=owner) is previous
-    finally:
-        remove_session_execution_context(owner)
+    service.command(action, session_id=owner, task_id="parent-task")
+    assert service.owners.resolve(task_id="parent-task") == owner
+    assert service.pre_tool(tool_name="terminal", args={"command": "pwd"}, session_id=owner) is None
 
 
 @pytest.mark.platforms("linux")
 def test_disable_revokes_agent_routes_without_stopping_the_viewed_target(tmp_path, monkeypatch):
-    from hermes_cli.session_execution import (
-        SessionExecutionContext, SessionExecutionError, register_session_execution_context,
-        resolve_session_execution_context, remove_session_execution_context,
-    )
     home = tmp_path / "profile"
     monkeypatch.setenv("HERMES_HOME", str(home))
     service = load("integration").RealmIntegration(home)
@@ -148,9 +128,9 @@ def test_disable_revokes_agent_routes_without_stopping_the_viewed_target(tmp_pat
     monkeypatch.setattr(service, "_stop", lambda selected: stopped.append(selected))
     attachment = ("generation", (), "private-target")
     service._attachments[owner] = attachment
-    register_session_execution_context("private-cua", SessionExecutionContext())
-    lease = resolve_session_execution_context(session_id="private-cua")
-    assert lease is not None
+    contexts = load("target_contexts")
+    SessionExecutionError = contexts.SessionExecutionError
+    lease = contexts.Lease(contexts.PrivateLaunch())
     service._target_contexts[owner, "realm", "cua"] = ("private-target", "generation", lease)
     try:
         service.command("off", session_id=owner, task_id="parent-task")
@@ -162,4 +142,4 @@ def test_disable_revokes_agent_routes_without_stopping_the_viewed_target(tmp_pat
         assert service.pre_tool(tool_name="terminal", args={"command": "true"},
                                 session_id=owner, task_id="parent-task") is None
     finally:
-        remove_session_execution_context("private-cua")
+        contexts.release_targets(service, owner)

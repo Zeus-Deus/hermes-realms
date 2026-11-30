@@ -86,7 +86,7 @@ finally:
     assert not worker.is_alive()
 """
             result = subprocess.run(
-                [python, "-c", code],
+                [python, "-E", "-c", code],
                 cwd=PLUGIN_ROOT,
                 capture_output=True,
                 text=True,

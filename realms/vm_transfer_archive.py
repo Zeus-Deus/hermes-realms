@@ -352,7 +352,7 @@ def _merge(source, parent_fd, name, *, created_dirs, created, skip_links=False, 
 def _rollback(created, root_fd, error):
     """Remove only this invocation's additions, never a raced replacement."""
     for parts, identity, directory in reversed(created):
-        fd = os.dup(root_fd)
+        fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
         try:
             for part in parts[:-1]:
                 child = os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)

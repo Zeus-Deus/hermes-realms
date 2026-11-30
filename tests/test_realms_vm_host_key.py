@@ -33,6 +33,7 @@ def test_reuse_does_not_reenroll_a_lost_host_key(tmp_path, monkeypatch):
     load = runpy.run_path(str(PLUGIN_ROOT / "realms/_binding.py"))["load_runtime"]
     module = load("vm_manager")
     manager = module.VmManager.__new__(module.VmManager)
+    manager.config = load("config").Config()
     record = {"id": "fixture-vm", "session_id": "fixture-owner", "status": "running",
               "unit": "fixture.service", "runtime_dir": str(tmp_path), "ssh_host_key_pinned": True}
     manager.registry = SimpleNamespace(lock=nullcontext, records=lambda: [record], put=lambda _: None)
