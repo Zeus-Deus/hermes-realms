@@ -464,7 +464,8 @@ def setup_status(*, driver_executable=None, preflight=False):
     guidance = package_guidance(name for name, path in native_tools().items() if not path)
     missing.extend(guidance['missing'])
     return {
-        "ready": not missing,
+        "ready": not missing, "package_command": guidance['command'],
+        "fix": "Run hermes realms setup on the owning backend.",
         "message": ("Realms setup required: " + "; ".join(missing) + ". " + manual_step(guidance)
                     + "Run hermes realms doctor in this profile; host fallback is disabled.")
         if missing else "Realms dependencies are available.",
@@ -492,7 +493,8 @@ def vm_setup_status(home=None):
     if report["ok"]:
         return {"ready": True, "message": "Omarchy VM realm dependencies are available."}
     return {
-        "ready": False,
+        "ready": False, "package_command": report['package_guidance']['command'],
+        "fix": "Run hermes realms setup --vm on the owning backend.",
         "message": (
             "Omarchy VM realm setup required: "
             + "; ".join(report["missing"])
@@ -584,6 +586,7 @@ class RealmIntegration:
         self._window_counter = WindowCounter()
         self._vm = None
         self._activation_config = None
+        self.preparation = (None, None)
         self._setup_owners = set()
         self._setup_request_sources = {}
         self._unloaded = False
@@ -764,8 +767,7 @@ class RealmIntegration:
             if self.owners.mode(owner, None) == 'host':
                 raise OwnerError("Realm use is disabled for this conversation")
             separate = self.owners.separate(parent, **identity)
-            self._command_on(separate, [a for a in arguments if a != '--separate'], {**identity, '_agent': True})
-            return self.status(separate, session_id=identity["session_id"])
+            return self._command_on(separate, [a for a in arguments if a != '--separate'], {**identity, '_agent': True})
 
     def child_stopped(self, *, parent_session_id, child_session_id, **kw):
         parent = self.owners.resolve(session_id=parent_session_id)
@@ -801,7 +803,8 @@ class RealmIntegration:
             # Observation can show the other kind; allocation must still raise
             # the original ownership error, not offer to install over the base.
             vm_setup = {"ready": False, "message": f"{exc}. Inspect the owning profile with hermes realms vm doctor."}
-        info = {"profile_home": str(self.home), "session_id": session_id,
+        job_owner, job = self.preparation
+        info = {"preparation": job if owner == job_owner else None, "profile_home": str(self.home), "session_id": session_id,
                 "setup": setup_status(driver_executable=self.driver_executable, preflight=True),
                 "vm_setup": vm_setup,
                 "watch": {"local": "For a live desktop, use /realm watch or the Watch button above the Desktop composer.",
@@ -892,7 +895,29 @@ class RealmIntegration:
                     "ordinary tools remain available."
                 )
             self.owners.setup_generation(owner, revoke=True)
-            self._activate(owner, arguments)
+            record = self._activate(owner, arguments, agent=bool(identity.get('_agent')))
+            if identity.get('_agent'):
+                status = self.status(owner, session_id=identity.get('session_id'))
+                target = status.get('active_target')
+                if target and record and target['id'] == record['id']:
+                    status['environment'] = self._environment(target)
+                return status
+
+    def _environment(self, target):
+        keys = ('DISPLAY', 'WAYLAND_DISPLAY', 'HOME', 'USER')
+        if target['kind'] == 'realm':
+            import pwd
+            env = self.manager.env(target['id'])
+            return {**{k: env.get(k) for k in keys}, 'USER': pwd.getpwuid(os.getuid()).pw_name}
+        # Read in the guest desktop account, not the host-side SSH wrapper.
+        from .vm_launch import guest_script
+        import json
+        cmd = ['python3', '-I', '-S', '-c', 'import os,json; print(json.dumps({k:os.getenv(k) for k in ' + repr(keys) + '}))']
+        reply = self.vm.guest_run(target['id'], ['sh', '-c', guest_script(cmd, '/')], timeout=20)
+        if reply['returncode']:
+            raise ValueError('Guest selected, but its desktop environment could not be verified')
+        env = json.loads(reply['stdout'].strip().splitlines()[-1])
+        return {k: env[k] for k in keys}
 
     def _separate(self, owner, identity):
         """A subagent's opt-in clean Realm, with at most its parent's authority."""
@@ -912,7 +937,7 @@ class RealmIntegration:
             return self.owners.separate(parent, **{
                 key: identity.get(key) for key in ("session_id", "stored_session_id", "runtime_session_id", "task_id")})
 
-    def _activate(self, owner, arguments, *, eager=False):
+    def _activate(self, owner, arguments, *, eager=False, agent=False):
         from .config import Config, KINDS
 
         if len(arguments) > 1:
@@ -930,18 +955,19 @@ class RealmIntegration:
                 # Check before retiring the old desktop or publishing a new kind.
                 setup = vm_setup_status(self.home) if requested == "omarchy-vm" else setup_status(driver_executable=self.driver_executable)
                 if not setup["ready"]:
-                    raise SetupError(setup["message"])
+                    raise SetupError(setup.get("fix", setup["message"]) if agent else setup["message"])
                 if requested != previous_kind:
                     self._stop(owner)
                 self.owners.set_kind(owner, requested)
                 self.owners.set_mode(owner, "realm")
                 try:
-                    if requested == "omarchy-vm" or eager:
-                        # Setup eagerly starts both kinds; plain native /realm on
-                        # still selects lazy allocation for its first eligible tool.
+                    record = None
+                    if requested == "omarchy-vm" or eager or agent:
+                        # The model needs live diagnostics now. The human slash
+                        # command can still opt into lazy regular allocation.
                         from .bridge import get_profile_viewer
                         get_profile_viewer(self.home)  # initialize control authority on activation, not on status
-                        self.ready(owner)
+                        record = self.ready(owner)
                     if eager and Config.load(self.home) != self._activation_config:
                         raise SetupError("Setup configuration changed during startup; prepare again")
                 except BaseException:
@@ -955,6 +981,7 @@ class RealmIntegration:
                 self.owners.request_kind(owner, requested, 'failed')
                 raise
             self.owners.request_kind(owner, requested, 'selected')
+            return record
 
     def _command_off(self, owner, arguments, identity):
         if arguments:
@@ -1113,7 +1140,17 @@ class RealmIntegration:
             )
         return records[0]
 
+    def _command_setup(self, owner, arguments, identity):
+        if (identity.get('_agent') or identity.get('surface') != 'local'
+                or self.owners.delegated(identity.get('session_id'))):
+            raise OwnerError('Setup requires the owner on the backend CLI or Desktop')
+        if arguments not in ([], ['vm']):
+            raise ValueError('Use /realm setup [vm]')
+        from .preparation import start
+        return start(self, owner, bool(arguments))
+
     _COMMANDS = {
+        "setup": _command_setup,
         "on": _command_on,
         "off": _command_off,
         "stop": _command_stop,

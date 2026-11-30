@@ -65,6 +65,12 @@ def describe(status, setup_job=None, *, terminal_view=True, pixels=False):
     state = (status.get("permission") or {}).get("state", "optional")
     held = state != "optional"
     setting_up = bool(setup_job) and setup_job.get("state") in ("running", "cancelling")
+    if not live and not held and not setting_up and not status.get('requested'):
+        missing = [label for key, label in [('setup', 'Realm'), ('vm_setup', 'Omarchy VM')]
+                   if (status.get(key) or {}).get('ready') is False]
+        if missing:
+            return {'label': ' / '.join(missing) + ' not ready · hermes realms setup' + (' --vm' if 'Omarchy VM' in missing else ''),
+                    'tone': 'warn', 'rows': [], 'actions': []}
     # A pending review holds every tool in this chat, desktop or not, so it always shows.
     if not live and not setting_up and state != "legacy-pending" and (
             not status.get("requested") or held and not rows or status.get("mode") == "host"):

@@ -1408,6 +1408,8 @@ def _prerequisites(base, script):
     ) + (
         [] if base["present"] else ["Omarchy base image (hermes realms vm install)"]
     )
+    report['base_install_ready'] = (sys.platform == 'linux' and not base['present'] and all(tools.values())
+                                    and all(firmware.values()) and report['kvm'] and report['ssh_key'])
     report["ok"] = sys.platform == "linux" and not report["missing"]
     return report
 

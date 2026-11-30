@@ -290,7 +290,10 @@ def test_child_selected_before_revocation_never_launches(child_api, monkeypatch,
                 hook('subagent_start')
         return selection
     monkeypatch.setattr(private, 'select_for', select)
-    assert call('child').get('error') and crossed == [True] and not starts
+    # Separate 'on' already started its own desktop. Revocation must not launch anything further.
+    expected = [service.owners.resolve(session_id='child')] if separate else []
+    assert starts == expected
+    assert call('child').get('error') and crossed == [True] and starts == expected
 
 def test_two_delegated_cold_commands_share_one_target(child_api, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor

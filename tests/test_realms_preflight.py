@@ -43,8 +43,8 @@ def test_status_before_selection_and_after_failed_switch(realm, monkeypatch):
     status = realm.tool(action='status')
     assert status['vm_setup'] == vm and status['setup']['ready']
     assert status['selected_kind'] is None and status['active_target'] is None
+    monkeypatch.setattr(realm.service, 'ready', lambda owner: realm.go_live())
     assert realm.tool(action='on')['selected_kind'] == 'realm'
-    realm.go_live()
     assert 'error' in realm.tool(action='on', kind='omarchy-vm')
     status = realm.tool(action='status')
     assert status['session_id'] == 'cli-chat' and status['profile_home'] == str(realm.service.home)

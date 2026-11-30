@@ -23,6 +23,8 @@ def configure_parser(parser):
     configure_delete_parser(commands)
     for name in ("stop", "env"):
         commands.add_parser(name).add_argument("id")
+    commands.add_parser("setup", help="Prepare this profile without installing system packages").add_argument(
+        "--vm", action="store_true", help="Also build the optional signed Omarchy base (~6.5 GB download; allow several minutes)")
     commands.add_parser("doctor").add_argument("id", nargs="?")
     for name, argument in (("shot", "path"), ("resize", "size")):
         command = commands.add_parser(name)
@@ -282,6 +284,13 @@ def view(args, kind=None):
 
 def run(args):
     try:
+        if args.operation == "setup":
+            from .config import effective_home
+            from .preparation import exclusive, prepare
+            home = effective_home(args.home)
+            with exclusive(home):
+                prepare(home, args.vm, lambda line: print(line, file=sys.stderr, flush=True), stdout=sys.stderr)
+            return 0
         if args.operation == "install-driver":
             from .install_driver import run as install
             install(args)
@@ -316,6 +325,15 @@ def run(args):
             result = {"stopped": manager.stop(args.id), "id": args.id}
         elif args.operation == "doctor":
             result = manager.doctor(args.id)
+            if args.id is None:
+                from .integration import vm_setup_status
+                try:
+                    result['vm_setup'] = vm_setup_status(manager.home)
+                except RealmError as exc:
+                    result['vm_setup'] = {'ready': False, 'message': str(exc)}
+                if not result['ok'] or not result['vm_setup']['ready']:
+                    missing = [k for k, ready in [('Realm', result['ok']), ('optional Omarchy VM', result['vm_setup']['ready'])] if not ready]
+                    print('Not ready: ' + ', '.join(missing) + '; run hermes realms setup' + (' --vm for the VM' if not result['vm_setup']['ready'] else ''), file=sys.stderr)
             print(json.dumps(result, sort_keys=True))
             return 0 if result["ok"] else 1
         elif args.operation == "shot":
