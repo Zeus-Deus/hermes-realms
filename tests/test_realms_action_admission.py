@@ -22,11 +22,11 @@ def test_disabled_action_refuses_before_io_but_keeps_observation(tmp_path, monke
     monkeypatch.setenv("HERMES_HOME", str(home))
     plugin = runpy.run_path(str(PLUGIN_ROOT / "plugin.py"))
     service = plugin["get_integration"](home)
-    tools, teardown, effects = {}, [], []
+    tools, commands, teardown, effects = {}, {}, [], []
     context = SimpleNamespace(
         register_cli_command=lambda *a, **k: None,
         register_tool=lambda name, group, schema, handler, **kw: tools.update({name: handler}),
-        register_command=lambda *a, **k: None,
+        register_command=lambda name, handler, **kw: commands.update({name: handler}),
         register_middleware=lambda *a, **kw: None, register_hook=lambda *a, **k: None,
         register_skill=lambda *a, **k: None,
         on_unload=teardown.append,
@@ -38,8 +38,8 @@ def test_disabled_action_refuses_before_io_but_keeps_observation(tmp_path, monke
     owner = service.bind(session_origin="fresh", session_id="action-owner")
     service.owners.set_kind(owner, kind)
     service.owners.set_mode(owner, mode)
-    record = {"id": "r-" + "a" * 24, "generation": "b" * 32,
-              "session_id": owner, "status": "running", "size": "800x600"}
+    record = {"id": ("r-" if kind == "realm" else "v-") + "a" * 24, "generation": "b" * 32,
+              "home": str(home), "session_id": owner, "status": "running", "size": "800x600"}
 
     def execute(*args):
         effects.append((method, args))
@@ -59,9 +59,15 @@ def test_disabled_action_refuses_before_io_but_keeps_observation(tmp_path, monke
             assert "disabled" in result.get("error", "").lower(), result
             assert effects == []
             assert json.loads(tools["realm"]({"action": "status"}, session_id=owner)) == {"mode": mode}
-            assert json.loads(tools["realm"]({"action": "watch"}, session_id=owner))["view_only"]
+            assert json.loads(commands["realm"]("watch", session_id=owner, platform="desktop"))["view_only"]
             assert record["status"] == "running"
             service.owners.set_mode(owner, "realm")
+            if method in ('push', 'pull'):
+                from tools import approval_prompt
+                scoped.setattr(approval_prompt, 'request_elicitation_consent', lambda *a, **kw: 'decline')
+                assert json.loads(tools['realm'](arguments, session_id=owner)).get('error')
+                assert effects == []
+                scoped.setattr(approval_prompt, 'request_elicitation_consent', lambda *a, **kw: 'accept')
             result = json.loads(tools["realm"](arguments, session_id=owner))
             assert not result.get("error"), result
             assert len(effects) == 1

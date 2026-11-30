@@ -178,3 +178,21 @@ def test_unreadable_store_with_missing_dependency_still_pauses_everything(tmp_pa
     assert effects == []
     status = json.loads(get_plugin_command_handler("realm")("status", session_id="plain"))
     assert "permission storage is unavailable" in status["error"]
+
+
+def test_broken_guard_checks_original_arguments_and_all_record_aliases(tmp_path, monkeypatch):
+    home = _profile(tmp_path, monkeypatch, store=_realm_sessions)
+    service = integration.OwnershipStore(home)
+    service.bind(session_id='plain', task_id='old-alias')
+    service.bind(session_id='other', session_origin='fresh', stored_session_id='old-alias')
+    record = home/'realms'/('v-'+'f'*24+'.json')
+    record.write_text(json.dumps({'session_id':'old-alias'}))
+    guard = load('degraded').Degraded(home, ValueError('bad configuration')).middleware
+    effects = []
+    def check(tool, owner, original):
+        return json.loads(guard(tool_name=tool, args={}, original_args=original, session_id=owner,
+                                next_call=lambda args: effects.append(True) or '{}'))
+    assert check('terminal', 'plain', {'target':'realm'})['error_code'] == 'realms_load_failed'
+    for owner in ('plain', 'other'):
+        assert check('computer_use', owner, {})['error_code'] == 'realms_load_failed'
+    assert not effects

@@ -63,7 +63,8 @@ class Degraded:
 
         root = self.home / "realms"
         path = root / "sessions.sqlite3"
-        owners = set(record_owners(root))
+        record_ids = record_owners(root)
+        owners = set(record_ids)
         aliases = {}
         if not os.path.lexists(path):
             if any(os.path.lexists(str(path) + suffix) for suffix in ("-journal", "-wal", "-shm")):
@@ -81,11 +82,12 @@ class Degraded:
                 if permission_state(self.home, owner, contract, mode, receipt) == "legacy-pending":
                     owners.add(owner)
             aliases = {(kind, value): owner for kind, value, owner in db.execute("SELECT kind,value,owner FROM aliases")}
+        owners.update(owner for (_, value), owner in aliases.items() if value in record_ids)
         return aliases, owners
 
     def middleware(self, *, tool_name, args, next_call, **context):
         try:
-            if tool_name == "terminal" and "target" in args:
+            if tool_name == "terminal" and ("target" in args or "target" in (context.get("original_args") or {})):
                 return json.dumps(self.load_error())
             from hermes_constants import get_hermes_home
             if Path(get_hermes_home()).resolve() != self.home:
@@ -96,7 +98,8 @@ class Degraded:
                 # Without an identity the caller could be any conversation.
                 blocked = bool(owners)
             else:
-                blocked = (bool(owners) and not all((key, value) in aliases for key, value in identity)) or any(
+                resolved = {aliases.get(pair) for pair in identity}
+                blocked = (bool(owners) and (None in resolved or len(resolved) != 1)) or any(
                     aliases.get((key, value)) in owners or (key in SESSION_KEYS and value in owners)
                     for key, value in identity)
         except Exception:

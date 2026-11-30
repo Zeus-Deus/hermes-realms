@@ -129,27 +129,18 @@ def context_for(service, owner, purpose, *, selected=None, record=None):
         raise SessionExecutionError("Realm use is disabled for this conversation; normal tools remain available")
     with service._lock:
         kind = service.kind(owner)
-        from .integration import SetupError
-        generation = service.owners.setup_generation(owner)
-        try:
-            if selected is None:
-                record = service.ready(owner)
-            else:
-                with service.owners.activation_guard(owner):
-                    selected()
-                    if record is None:
-                        record = service.ready(owner, before_start=selected)
-                    else:
-                        valid = service._vm_valid if kind == "omarchy-vm" else service._valid
-                        if not valid(record, owner):
-                            raise SessionExecutionError("Selected compute is no longer live; request a fresh operation")
-                        service._attachments[owner] = (record["generation"], (), record["id"])
-        except SetupError:
-            from .setup_continuation import record_request
+        if selected is None:
+            record = service.ready(owner)
+        else:
             with service.owners.activation_guard(owner):
-                if service.owners.setup_generation(owner) == generation:
-                    record_request(service, owner, {"_agent": True})
-            raise
+                selected()
+                if record is None:
+                    record = service.ready(owner, before_start=selected)
+                else:
+                    valid = service._vm_valid if kind == "omarchy-vm" else service._valid
+                    if not valid(record, owner):
+                        raise SessionExecutionError("Selected compute is no longer live; request a fresh operation")
+                    service._attachments[owner] = (record["generation"], (), record["id"])
         key = (owner, kind, purpose)
         current = service._target_contexts.get(key)
         incarnation = compute_identity(record)

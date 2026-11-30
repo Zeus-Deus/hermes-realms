@@ -25,14 +25,10 @@ SCHEMA = {
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["on", "off", "status", "size", "stop", "repair", "watch", "shot",
+                "enum": ["on", "off", "status", "size", "stop", "repair",
                          "push", "pull"],
             },
             "size": {"type": "string", "description": "WIDTHxHEIGHT for action=size"},
-            "separate": {
-                "type": "boolean",
-                "description": "Subagents only, action=on: use a clean Realm of your own instead of the session's shared one. Only when the task needs an isolated system; it never grants more than the parent has.",
-            },
             "kind": {
                 "type": "string",
                 "enum": ["realm", "omarchy-vm"],
@@ -59,7 +55,11 @@ def _raw_command(args):
     One parser for both surfaces: whatever ``/realm ...`` accepts is exactly
     what the tool accepts, and neither can drift into having its own rules.
     """
-    action = args.get("action", "status")
+    if not isinstance(args, dict) or set(args) - SCHEMA["parameters"]["properties"].keys():
+        raise ValueError("Unsupported Realm arguments")
+    action = args.get("action")
+    if action not in SCHEMA["parameters"]["properties"]["action"]["enum"]:
+        raise ValueError("Unsupported agent action. Use realm_computer for capture; Watch is a manual action.")
     if action in ("push", "pull") and not args.get("path"):
         raise ValueError("VM transfer requires an explicit path")
     if action == "pull" and not args.get("destination"):
@@ -70,8 +70,6 @@ def _raw_command(args):
         "push": [args.get("path", ""), args.get("destination", "")],
         "pull": [args.get("path", ""), args.get("destination", "")],
     }.get(action, [])
-    if action == "on" and args.get("separate") is True:
-        arguments.append("--separate")
     return shlex.join([action, *(value for value in arguments if value)])
 
 
@@ -120,10 +118,14 @@ def register(ctx):
     def guard(*, tool_name, args, next_call, **identity):
         if not active:
             return json.dumps({"error": "Realms registration incomplete; execution paused"})
+        # Complete the admission decision before invoking downstream. A host
+        # exception after a side effect must not look like a preflight refusal.
+        admitted = object()
         try:
-            return service.execution_middleware(tool_name=tool_name, args=args, next_call=next_call, **identity)
+            result = service.execution_middleware(tool_name=tool_name, args=args, next_call=lambda _: admitted, **identity)
         except Exception:
             return json.dumps({"error": "Realm authority unavailable; execution paused"})
+        return next_call(args) if result is admitted else result
     ctx.register_middleware("tool_execution", guard)
 
     def run(raw, identity):
@@ -132,9 +134,14 @@ def register(ctx):
                 raise PermissionError("Realm profile unavailable")
             # Resolve dispatch metadata, never enroll an owner from an action.
             keys = {k: identity.get(k) for k in ("session_id", "task_id")}
+            if not keys["session_id"]:
+                raise PermissionError("A proven conversation is required")
             service.owners.resolve(**keys)
+            if service.owners.delegated(keys["session_id"]) and raw.split()[:1] != ["status"]:
+                raise PermissionError("Use the owning parent conversation for Realm operations")
             return service.command(raw, **keys, _agent=bool(identity.get("_agent")),
-                                   platform=identity.get("platform"))
+                                   platform=identity.get("platform"),
+                                   surface="local" if identity.get("platform") in ("cli", "desktop", "tui") else "gateway")
         except Exception as exc:
             return {
                 "error": str(exc)
@@ -152,7 +159,11 @@ def register(ctx):
     def tool(args, **identity):
         # Caller metadata and tool arguments cannot impersonate manual reenable.
         identity["_agent"] = True
-        return json.dumps(run(_raw_command(args), identity))
+        try:
+            raw = _raw_command(args)
+        except (ValueError, TypeError) as exc:
+            return json.dumps({"error": str(exc)})
+        return json.dumps(run(raw, identity))
 
     def lifecycle(callback):
         def scoped(**kw):

@@ -48,9 +48,14 @@ def middleware(service, *, tool_name, args, next_call, session_id=None, task_id=
             # This also keeps clarification usable after a cold resume.
             service.owners.bind(session_id=session_id, task_id=task_id)
         owner = service.owners.resolve(session_id=session_id, task_id=task_id)
+        if session_id and service.owners.delegated(session_id) and (
+                tool_name in {"realm_terminal", "realm_computer", "computer_use"}
+                or (tool_name == "realm" and args != {"action": "status"})):
+            return json.dumps({"error_code": "realms_parent_required",
+                               "error": "Request the private operation from the owning parent chat."})
         state = service.owners.permission(owner)["state"]
         if state in ("optional", "legacy-host") and tool_name == "computer_use" and (
-                service.owners.mode(owner, service.manager.config.default_mode) == "realm"
+                service.owners.mode(owner, None) == "realm"
                 or service.owners.kind(owner, None) or service.owners.requested_kind(owner)
                 or _owns_record(service, owner) or state == "legacy-host"):
             return json.dumps({"error_code": "realms_private_tool_required",

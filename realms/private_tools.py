@@ -92,6 +92,8 @@ def execute(service, name, args, *, session_id, task_id=None):
     if not session_id:
         raise PermissionError('A proven conversation is required')
     owner = service.owners.resolve(session_id=session_id, task_id=task_id)
+    if service.owners.delegated(session_id):
+        raise PermissionError("Private operations must be requested by the parent conversation")
     selection = select_for(service, purpose, command=command, session_id=session_id, task_id=task_id)
     policy = private_computer.policy(session_id) if purpose == 'cua' else None
     _consent(session_id, owner, service.kind(owner), args)
@@ -102,8 +104,10 @@ def execute(service, name, args, *, session_id, task_id=None):
             selection.check()
             lease.check()
         check()
-        if purpose == 'cua':
-            return private_computer.use(service, owner, session_id, lease, selection, args, policy)
-        from .viewer_state import ControlAuthority
-        with ControlAuthority.agent_dispatch(service.home / 'realms/viewer'):
-            return _foreground(lease.context, command, check)
+        with service.owners.activation_guard(owner):
+            check()
+            if purpose == 'cua':
+                return private_computer.use(service, owner, session_id, lease, selection, args, policy)
+            from .viewer_state import ControlAuthority
+            with ControlAuthority.agent_dispatch(service.home / 'realms/viewer'):
+                return _foreground(lease.context, command, check)

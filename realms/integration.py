@@ -767,12 +767,7 @@ class RealmIntegration:
                     "ordinary tools remain available."
                 )
             self.owners.setup_generation(owner, revoke=True)
-            try:
-                self._activate(owner, arguments)
-            except SetupError:
-                from .setup_continuation import record_request
-                record_request(self, owner, identity)
-                raise
+            self._activate(owner, arguments)
 
     def _separate(self, owner, identity):
         """A subagent's opt-in clean Realm, with at most its parent's authority."""
@@ -954,24 +949,31 @@ class RealmIntegration:
 
     def _command_push(self, owner, arguments, identity):
         """Copy a host path into the VM guest. Copying IS the boundary."""
-        from .target_contexts import _access_epoch
-
         if not 1 <= len(arguments) <= 2:
             raise ValueError("Use /realm push SOURCE [GUEST_PATH]")
-        with self._lock, self.owners.activation_guard(owner):
-            record = self._vm_record(owner)
-            _access_epoch(self, owner, record["id"])
-            return self.vm.push(record["id"], arguments[0], *arguments[1:])
+        return self._transfer('push', owner, arguments, identity)
 
     def _command_pull(self, owner, arguments, identity):
-        from .target_contexts import _access_epoch
-
         if len(arguments) != 2:
             raise ValueError("Use /realm pull GUEST_PATH LOCAL_PATH")
-        with self._lock, self.owners.activation_guard(owner):
+        return self._transfer('pull', owner, arguments, identity)
+
+    def _transfer(self, action, owner, arguments, identity):
+        from .target_contexts import _access_epoch, compute_identity
+        from .viewer_state import ControlAuthority
+        def snapshot():
             record = self._vm_record(owner)
-            _access_epoch(self, owner, record["id"])
-            return self.vm.pull(record["id"], arguments[0], arguments[1])
+            return (record['id'], compute_identity(record), _access_epoch(self, owner, record['id']),
+                    self.owners.setup_generation(owner))
+        selected = snapshot()
+        if identity.get('_agent'):
+            from .private_tools import _consent
+            _consent(identity['session_id'], owner, 'omarchy-vm', {action: arguments, 'vm': selected[0]})
+        with self._lock, self.owners.activation_guard(owner), ControlAuthority.agent_dispatch(self.home / 'realms/viewer'):
+            if selected != snapshot():
+                raise OwnerError('VM or control changed; request a fresh transfer')
+            transfer = self.vm.push if action == 'push' else self.vm.pull
+            return transfer(selected[0], *arguments)
 
     def _vm_record(self, owner):
         records = self._running_records(owner) if self.kind(owner) == "omarchy-vm" else []

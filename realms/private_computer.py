@@ -34,14 +34,10 @@ def validate(args):
 
 def policy(session_id):
     from hermes_cli.config import load_config_readonly
-    from tools.approval import is_approval_bypass_active_for_session
-    from tools.approval_context import get_current_session_key
     cfg = load_config_readonly().get('computer_use', {})
     mode = cfg.get('permission_mode', 'standard')
     if mode not in ('standard', 'bounded'):
         raise PermissionError('Unsupported computer use policy')
-    if any(is_approval_bypass_active_for_session(k) for k in (session_id, get_current_session_key(default='')) if k):
-        mode = 'unrestricted'
     manifest = cfg.get('capability_manifest')
     data = None
     if manifest:
@@ -103,8 +99,6 @@ def use(service, owner, session_id, lease, selection, args, approved_policy):
             raise ValueError('Coordinate is outside the captured screen')
     common = ['--socket', str(endpoint)]
     flags = ['--embedded', *common, '--permission-mode', mode]
-    if mode == 'unrestricted':
-        flags.append('--dangerously-bypass-approvals')
     if launch.no_overlay:
         flags.append('--no-overlay')
     elif launch.theme:
