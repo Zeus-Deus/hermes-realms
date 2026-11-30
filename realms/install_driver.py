@@ -50,13 +50,17 @@ def write_receipt(path, data):
         Path(temporary).unlink(missing_ok=True)
 
 
-def execution_verified(target):
+def execution_verified(target, *, preflight=False):
     try:
         target = Path(target).absolute()
         if target.parent.resolve() != target.parent:
             return False
         receipt = Path(target).with_name(".cua-driver-verified.json")
-        return installed(target) and json.loads(receipt.read_text(encoding="utf-8")) == _execution_identity(target)
+        matches = json.loads(receipt.read_text(encoding="utf-8")) == _execution_identity(target)
+        if preflight:
+            info = target.lstat()
+            return matches and stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and os.access(target, os.X_OK)
+        return matches and installed(target)
     except (OSError, ValueError):
         return False
 

@@ -7,7 +7,9 @@ import { ProfileHelp } from './profile-help.js';
 function summary(data, row) {
   const name = data.kind === 'omarchy-vm' ? 'Omarchy VM' : 'Realm';
   if (data.mode === 'host') return row?.state === 'live' ? `${name} disabled · still running` : 'Private desktop disabled';
-  if (!row) return `${name} selected · starts when needed`;
+  const failed = data.failed_requested_kind === 'omarchy-vm' ? 'Omarchy VM' : 'Realm';
+  if (data.failed_requested_kind) return `${failed} request failed · ${row ? `${name} ${row.state}` : data.selected_kind ? `${name} selected` : 'none selected'}`;
+  if (!row) return data.selected_kind ? `${name} selected · starts when needed` : 'Private desktop available · none selected';
   return `${name} · ${row.state}${row.controlled ? ' · you have control' : ''}`;
 }
 

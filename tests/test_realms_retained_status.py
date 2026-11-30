@@ -25,6 +25,11 @@ def test_retained_status_preserves_recovery_note_without_live_probes(tmp_path, m
     note = "Retained work requires explicit recovery"
     record = {"id": "r-" + "a" * 24, "generation": "b" * 32,
               "session_id": owner, "status": state, "size": "800x600", note_key: note}
+    record.update(home=str(home), workspace_dir="fixture-workspace")
+    if kind == "omarchy-vm":
+        record["id"] = "v-" + "a" * 24
+    import json
+    (home / "realms" / (record["id"] + ".json")).write_text(json.dumps(record))
     def no_live_probe(*args, **kwargs):
         pytest.fail("status probed stopped compute")
     monkeypatch.setattr(service.manager, "list", lambda: [record] if kind == "realm" else [])

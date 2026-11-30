@@ -35,7 +35,7 @@ def setup_service(tmp_path, monkeypatch):
     plan, installer, manager = load("setup_plan"), load("install_driver"), load("manager")
     monkeypatch.setattr(plan.shutil, "which", lambda name: "/usr/bin/" + name)
     monkeypatch.setattr(plan.os, "access", lambda *args: True)
-    monkeypatch.setattr(installer, "execution_verified", lambda path: True)
+    monkeypatch.setattr(installer, "execution_verified", lambda path, **kwargs: True)
     monkeypatch.setattr(installer, "_execution_identity", lambda path: {"fixture": "pinned-driver"})
     monkeypatch.setattr(manager, "scope_info", lambda unit: {"ActiveState": "active"})
     monkeypatch.setattr(load("setup_worker"), "run_child", lambda *args, **kwargs: None)

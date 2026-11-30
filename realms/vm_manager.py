@@ -1322,7 +1322,10 @@ class VmManager:
 
     def stats(self, vm_id):
         """What the guest costs, read from its own cgroup and disk."""
-        record = self.registry.get(vm_id)
+        return self.record_stats(self.registry.get(vm_id))
+
+    @staticmethod
+    def record_stats(record):
         cgroup = Path("/sys/fs/cgroup") / record.get("cgroup", "").lstrip("/")
         result: dict[str, int | None] = {
             "memory_bytes": None, "cpu_usec": None, "disk_bytes": None}
@@ -1347,50 +1350,7 @@ class VmManager:
         return result
 
     def doctor(self, vm_id=None):
-        from .prerequisites import package_guidance
-        tools = {
-            name: shutil.which(name)
-            for name in ("qemu-system-x86_64", "qemu-img", "ssh", "scp", "socat",
-                         "jq", "mcopy", "mformat", "openssl", "systemd-run",
-                         "systemd-inhibit")
-        }
-        firmware = {
-            path: os.access(path, os.R_OK)
-            for path in ("/usr/share/edk2/x64/OVMF_CODE.4m.fd",
-                         "/usr/share/edk2/x64/OVMF_VARS.4m.fd")
-        }
-        key = Path.home() / ".ssh" / "id_ed25519.pub"
-        base = self.base_status()
-        if not base["present"]:
-            tools.update((name, shutil.which(name)) for name in ("curl", "gpg", "pacman"))
-        report = {
-            "kind": self.KIND,
-            "platform": sys.platform,
-            "tools": tools,
-            "firmware": firmware,
-            "package_guidance": package_guidance(name for name, found in (tools | firmware).items() if not found),
-            "kvm": os.access("/dev/kvm", os.R_OK | os.W_OK),
-            "ssh_key": key.is_file(),
-            "base_image": base,
-            "script": str(self.script()),
-            "security_boundary": (
-                "separate kernel, disk and desktop; files are copied, not mounted. "
-                "The guest disk is unencrypted with passwordless sudo: never put a "
-                "secret in it"
-            ),
-        }
-        report["missing"] = [
-            name for name, found in tools.items() if not found
-        ] + [
-            path for path, ok in firmware.items() if not ok
-        ] + (
-            [] if report["kvm"] else ["/dev/kvm access (add your user to the kvm group)"]
-        ) + (
-            [] if report["ssh_key"] else ["~/.ssh/id_ed25519.pub"]
-        ) + (
-            [] if base["present"] else ["Omarchy base image (hermes realms vm install)"]
-        )
-        report["ok"] = sys.platform == "linux" and not report["missing"]
+        report = _prerequisites(self.base_status(), self.script())
         if vm_id is not None:
             try:
                 report["realm"] = self.validate(vm_id)
@@ -1403,6 +1363,63 @@ class VmManager:
             except (RealmError, OSError, ValueError, subprocess.SubprocessError) as exc:
                 report.update(ok=False, error=str(exc))
         return report
+
+
+def _prerequisites(base, script):
+    from .prerequisites import package_guidance
+    tools = {
+        name: shutil.which(name)
+        for name in ("qemu-system-x86_64", "qemu-img", "ssh", "scp", "socat",
+                     "jq", "mcopy", "mformat", "openssl", "systemd-run",
+                     "systemd-inhibit")
+    }
+    firmware = {
+        path: os.access(path, os.R_OK)
+        for path in ("/usr/share/edk2/x64/OVMF_CODE.4m.fd",
+                     "/usr/share/edk2/x64/OVMF_VARS.4m.fd")
+    }
+    key = Path.home() / ".ssh" / "id_ed25519.pub"
+    if not base["present"]:
+        tools.update((name, shutil.which(name)) for name in ("curl", "gpg", "pacman"))
+    report = {
+        "kind": VmManager.KIND,
+        "platform": sys.platform,
+        "tools": tools,
+        "firmware": firmware,
+        "package_guidance": package_guidance(name for name, found in (tools | firmware).items() if not found),
+        "kvm": os.access("/dev/kvm", os.R_OK | os.W_OK),
+        "ssh_key": key.is_file() and key.with_suffix('').is_file(),
+        "base_image": base,
+        "script": str(script),
+        "security_boundary": (
+            "separate kernel, disk and desktop; files are copied, not mounted. "
+            "The guest disk is unencrypted with passwordless sudo: never put a "
+            "secret in it"
+        ),
+    }
+    report["missing"] = [
+        name for name, found in tools.items() if not found
+    ] + [
+        path for path, ok in firmware.items() if not ok
+    ] + (
+        [] if report["kvm"] else ["/dev/kvm access (add your user to the kvm group)"]
+    ) + (
+        [] if report["ssh_key"] else ["Provide the backend user's id_ed25519 SSH key pair (ssh-keygen -t ed25519 for a new key; never overwrite an existing one)"]
+    ) + (
+        [] if base["present"] else ["Omarchy base image (hermes realms vm install)"]
+    )
+    report["ok"] = sys.platform == "linux" and not report["missing"]
+    return report
+
+
+def preflight(home):
+    """Inspect prerequisites without creating a registry or probing a guest."""
+    from .setup_plan import base_present
+    config = Config.load(home)
+    script = Path(config.vm.omarchy_vm_path) if config.vm.omarchy_vm_path else VENDORED_SCRIPT
+    if not os.access(script, os.X_OK):
+        raise VmError("VM installer is not executable; check vm.omarchy_vm_path")
+    return _prerequisites({"present": base_present(home)}, script)
 
 
 def _iso_version(name):

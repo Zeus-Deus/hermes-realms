@@ -7,6 +7,8 @@ Two session-owned targets are available:
 - **Regular Realm** (`realm`): a private labwc/Wayland desktop with Xwayland support. It separates windows, pointer, clipboard and focus from the user's desktop, but shares the host kernel, filesystem and networking. **It is not a hostile-code sandbox.**
 - **Omarchy VM** (`omarchy-vm`): an Omarchy QEMU/KVM guest with its own kernel, disk and Hyprland environment, for Omarchy/Quattro plugins, themes and system-level tests.
 
+Run `/realm status` before choosing: it reports both prerequisite checks, the caller, the selected kind, live target and any failed request. A ready preflight does not boot a desktop or certify GUI input. The nullable `request_state` column is additive in the plugin's own session ledger; older rows have no recorded outcome. It is not a permission grant. Regular commands, their subprocesses and shared-Realm delegates inherit the generation's mode-0700 `$TMPDIR`. Literal `/tmp` is still the host's, and the same Unix user can see both. Use the VM for a separate filesystem.
+
 Enabling the plugin makes these capabilities available; ordinary coding does not allocate a desktop. An explicit target failure never falls back to the physical desktop. Normal host coding authority is not permission to drive that desktop.
 
 ## Enable and prepare the owning backend

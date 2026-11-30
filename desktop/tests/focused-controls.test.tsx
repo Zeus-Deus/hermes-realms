@@ -158,6 +158,12 @@ it('describes setup for the requested kind even if the previous kind is still se
   expect(rpc.mock.calls.map(c=>c[2]?.arg)).toEqual(['status --json'])
 })
 
+it('distinguishes a failed VM request from an actual selection', async () => {
+  const {view} = mount(() => ({...status, selected_kind:null, failed_requested_kind:'omarchy-vm', realms:[]}))
+  await view.findByText(/Omarchy VM request failed/)
+  expect(view.queryByText(/selected · starts/)).toBeNull()
+})
+
 it('publishes manual profile management in the official Settings slot without ambient requests', () => {
   const ctx = createPluginContext('hermes-realms', fn => dispose.push(fn))
   const rest = vi.spyOn(ctx,'rest'); const rpc = vi.spyOn(host,'requestProfile')

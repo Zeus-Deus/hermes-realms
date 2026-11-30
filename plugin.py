@@ -152,10 +152,10 @@ def register(ctx):
             if not keys["session_id"]:
                 raise PermissionError("A proven conversation is required")
             owner, grant = service.owners.dispatch(**keys)
+            if raw.strip() in ('', 'status'):
+                return service.status(owner, session_id=keys['session_id'])
             if grant:
                 parts = shlex.split(raw)
-                if parts == ["status"]:
-                    return service.status(owner)
                 if parts[:1] != ["on"] or "--separate" not in parts:
                     raise PermissionError("Only the parent conversation can manage the shared Realm")
                 return service.child_select_separate(parts[1:], keys, grant)
@@ -174,6 +174,8 @@ def register(ctx):
         # answers with the same JSON the realm tool returns.
         human, raw = status_text.slash_request(raw)
         result = run(raw, identity)
+        if human and raw.strip() in ('', 'status') and not result.get('error'):
+            return status_text.details(result)
         return status_text.render(result) if human else json.dumps(result)
 
     def tool(args, **identity):

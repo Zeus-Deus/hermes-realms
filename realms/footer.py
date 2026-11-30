@@ -86,6 +86,8 @@ def describe(status, setup_job=None, *, terminal_view=True, pixels=False):
         label, tone = name + " · setting up", "dim"
     elif not ready:
         label, tone = name + " · setup needed", "warn"
+    elif status.get("failed_requested_kind"):
+        label, tone = name + " · request failed", "warn"
     elif any(row.get("error") for row in rows):
         label, tone = name + " · needs attention", "warn"
     elif rows:

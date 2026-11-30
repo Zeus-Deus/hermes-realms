@@ -40,6 +40,21 @@ def _windows(count):
     return f" ({count} window{'' if count == 1 else 's'})" if isinstance(count, int) else ""
 
 
+def details(status):
+    first = summary(status)
+    if status['permission']['state'] != 'optional':
+        return first
+    target = status['active_target']
+    active = f"{target['kind']} {target['id']}" if target else 'none'
+    parts = [first, f"Session: {status['session_id']} · selected: {status['selected_kind'] or 'none'} · active: {active}"]
+    if status['failed_requested_kind']:
+        parts.append('Failed request: ' + status['failed_requested_kind'])
+    for label, probe in [('Regular', status['setup']), ('Omarchy VM', status['vm_setup'])]:
+        parts.append(f"{label}: " + ('ready' if probe['ready'] else probe['message']))
+    parts.extend([status['regular_isolation'], status['watch']['local'], status['watch']['remote']])
+    return '\n'.join(parts)
+
+
 def _detail(row):
     state = row.get("state") or "unknown"
     if state == "live":
@@ -68,6 +83,8 @@ def summary(status):
     setup = status.get("vm_setup") if requested == "omarchy-vm" else status.get("setup")
     if not live and not (setup or {}).get("ready", True):
         return f"Realm: setup needed — run {_DOCTOR.get(requested, _DOCTOR['realm'])}"
+    if status.get('failed_requested_kind') and not live:
+        return f"Realm: {status['failed_requested_kind']} request failed · select again when ready"
     if shown is None:
         return f"Realm on · {name} · starts when needed"
     more = f" (+{len(rows) - 1} more)" if len(rows) > 1 else ""

@@ -52,10 +52,16 @@ def realm(tmp_path, monkeypatch):
         owner = service.bind(session_id="cli-chat")
         record = {"id": LIVE, "generation": "g" * 32, "session_id": owner, "status": "running",
                   "size": "1280x800", "home": str(service.home)}
+        record['workspace_dir'] = 'fixture-workspace'
+        monkeypatch.setattr(load('status_snapshot'), '_resources', lambda *a, **kw: [{'kind':'realm', 'record':record}])
+        monkeypatch.setattr(load('status_snapshot'), 'validate_live', lambda _: None)
         monkeypatch.setattr(service.manager, "list", lambda: [record])
         monkeypatch.setattr(service._window_counter, "count", lambda r: 1)
         viewer = load("bridge").get_profile_viewer(service.home)
-        monkeypatch.setattr(viewer, "is_controlled", lambda realm_id: controlled)
+        if controlled:
+            viewer.authority.acquire(LIVE, record['generation'], 'fixture')
+        else:
+            viewer.authority.revoke(LIVE)
 
     yield type("Realm", (), {"slash": staticmethod(slash), "tool": staticmethod(tool), "ready": ready,
                              "go_live": staticmethod(go_live), "service": service})
@@ -63,18 +69,18 @@ def realm(tmp_path, monkeypatch):
 
 
 def test_on_off_and_status_print_one_human_line(realm):
-    assert realm.slash("status") == "Realm available · none yet; the agent starts one when a test needs it"
+    assert realm.slash("status").splitlines()[0] == "Realm available · none yet; the agent starts one when a test needs it"
     assert realm.slash("on") == "Realm on · realm · starts when needed"
     realm.go_live()
-    assert realm.slash("status") == "Realm on · realm · live (1 window)"
+    assert realm.slash("status").splitlines()[0] == "Realm on · realm · live (1 window)"
     assert realm.slash("") == realm.slash("status")
     realm.go_live(controlled=True)
-    assert realm.slash("status") == "Realm on · realm · live · you have control"
+    assert realm.slash("status").splitlines()[0] == "Realm on · realm · live · you have control"
     realm.go_live()
     # Off keeps the human's desktop running; the line says so.
     assert realm.slash("off") == "Realm off · realm still running, the agent won't use it"
     assert realm.slash("status").startswith("Realm off")
-    for line in (realm.slash("on"), realm.slash("status"), realm.slash("off")):
+    for line in (realm.slash("on"), realm.slash("off")):
         assert "\n" not in line and not line.lstrip().startswith("{")
 
 
@@ -83,7 +89,7 @@ def test_setup_and_refusals_read_as_one_line_with_the_next_step(realm):
     refused = realm.slash("on")
     assert refused.startswith("Realm: ") and "hermes realms doctor" in refused and "\n" not in refused
     # The request is remembered, so status names the fix instead of the raw setup dict.
-    assert realm.slash("status") == "Realm: setup needed — run hermes realms doctor"
+    assert realm.slash("status").splitlines()[0] == "Realm: setup needed — run hermes realms doctor"
     realm.ready["value"] = True
     assert realm.slash("size") == "Realm: Use /realm size WIDTHxHEIGHT"
 
@@ -126,8 +132,10 @@ def test_status_names_the_requested_kinds_setup_over_a_retained_realm(realm, mon
     owner = realm.service.bind(session_id="cli-chat")
     retained = {"id": LIVE, "generation": "g" * 32, "session_id": owner, "status": "stopped",
                 "size": "1280x800", "home": str(realm.service.home)}
+    retained["workspace_dir"] = "fixture-workspace"
+    monkeypatch.setattr(load('status_snapshot'), '_resources', lambda *a, **kw: [{'kind':'realm', 'record':retained}])
     monkeypatch.setattr(realm.service.manager, "list", lambda: [retained])
     monkeypatch.setattr(load("integration"), "vm_setup_status", lambda *args: {
         "ready": False, "message": "Omarchy VM setup required. Then run hermes realms vm doctor."})
     assert realm.slash("on omarchy").startswith("Realm: ")
-    assert realm.slash("status") == "Realm: setup needed — run hermes realms vm doctor"
+    assert realm.slash("status").splitlines()[0] == "Realm: setup needed — run hermes realms vm doctor"

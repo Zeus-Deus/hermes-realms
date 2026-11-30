@@ -32,11 +32,17 @@ def _live(service, owner, monkeypatch, *, controlled=False, records=None):
     record = {"id": LIVE, "generation": "g" * 32, "session_id": owner, "status": "running",
               "size": "1280x800", "home": str(service.home)}
     rows = [record] if records is None else records
+    for row in rows:
+        row['workspace_dir'] = 'fixture-workspace'
+    monkeypatch.setattr(load('status_snapshot'), '_resources', lambda service, who, **kw:
+                        [{'kind': 'realm', 'record': r} for r in rows if r['session_id'] == who])
+    monkeypatch.setattr(load('status_snapshot'), 'validate_live', lambda _: None)
     monkeypatch.setattr(service.manager, "list", lambda: rows)
     monkeypatch.setattr(service._window_counter, "count", lambda r: 2)
     from_bridge = load("bridge")
     viewer = from_bridge.get_profile_viewer(service.home)
-    monkeypatch.setattr(viewer, "is_controlled", lambda realm_id: controlled)
+    if controlled:
+        viewer.authority.acquire(LIVE, record["generation"], "fixture")
     return record
 
 
@@ -54,7 +60,7 @@ def test_footer_shows_only_this_sessions_requested_or_live_realm(tmp_path, monke
     assert footer.snapshot(session) is None  # another conversation's realm is not ours
     service.owners.request_kind(owner, "omarchy-vm")
     item = footer.snapshot(session)
-    assert item["label"] == "◈ omarchy realm · on" and item["rows"] == [] and item["actions"] == []
+    assert item["label"] == "◈ omarchy realm · request failed" and item["rows"] == [] and item["actions"] == []
     _live(service, owner, monkeypatch)
     item = footer.snapshot(session)
     assert item["tone"] == "ok" and item["label"].endswith("· live")

@@ -64,7 +64,7 @@ class OwnershipStore:
                 row[1] for row in db.execute("PRAGMA table_info(owners)")
             }:
                 db.execute("ALTER TABLE owners ADD COLUMN requested_kind TEXT")
-            for column in ("execution_contract", "permission_receipt", "setup_intent"):
+            for column in ("execution_contract", "permission_receipt", "setup_intent", "request_state"):
                 if column not in {row[1] for row in db.execute("PRAGMA table_info(owners)")}:
                     # NULL is intentional: old writers must not mint new permissions.
                     db.execute(f"ALTER TABLE owners ADD COLUMN {column} TEXT")
@@ -422,7 +422,7 @@ class OwnershipStore:
     def set_kind(self, owner, kind):
         from .config import KINDS
 
-        if kind not in KINDS:
+        if kind is not None and kind not in KINDS:
             raise ValueError("Invalid realm kind")
         with self.connection() as db:
             db.execute("UPDATE owners SET realm_kind=? WHERE id=?", (kind, owner))
@@ -432,19 +432,23 @@ class OwnershipStore:
             row = db.execute("SELECT requested_kind FROM owners WHERE id=?", (owner,)).fetchone()
         return row[0] if row else None
 
-    def request_kind(self, owner, kind):
+    def selection(self, owner):
+        with self.connection(readonly=True) as db:
+            return db.execute("SELECT realm_kind,requested_kind,request_state FROM owners WHERE id=?", (owner,)).fetchone()
+
+    def request_kind(self, owner, kind, state=None):
         from .config import KINDS
         if kind not in KINDS:
             raise ValueError("Invalid requested realm kind")
         with self.connection() as db:
-            db.execute("UPDATE owners SET requested_kind=? WHERE id=?", (kind, owner))
+            db.execute("UPDATE owners SET requested_kind=?,request_state=? WHERE id=?", (kind, state, owner))
 
 
 class SetupError(ValueError):
     """Missing prerequisites, safe to expose with administrative recovery steps."""
 
 
-def setup_status(*, driver_executable=None):
+def setup_status(*, driver_executable=None, preflight=False):
     from .prerequisites import manual_step, native_tools, package_guidance
     import sys
 
@@ -455,7 +459,7 @@ def setup_status(*, driver_executable=None):
     missing = []
     if sys.platform != "linux":
         missing.append("Linux")
-    if not execution_verified(driver):
+    if not (execution_verified(driver, preflight=True) if preflight else execution_verified(driver)):
         missing.append("pinned Cua driver (run hermes realms install-driver in this profile)")
     guidance = package_guidance(name for name, path in native_tools().items() if not path)
     missing.extend(guidance['missing'])
@@ -478,13 +482,13 @@ def vm_setup_status(home=None):
     just cannot use the VM kind yet. Folding the two together would block the
     default realm on a 5 GB download nobody asked for.
     """
-    from .vm_manager import VmManager
+    from .vm_manager import preflight
     from .prerequisites import manual_step
 
     try:
-        report = VmManager(home).doctor()
-    except (ValueError, OSError) as exc:
-        return {"ready": False, "message": "Omarchy VM realms unavailable: " + str(exc)}
+        report = preflight(home)
+    except (ValueError, OSError, RuntimeError) as exc:
+        return {"ready": False, "message": "Omarchy VM unavailable: " + str(exc) + ". Run hermes realms vm doctor in the owning profile."}
     if report["ok"]:
         return {"ready": True, "message": "Omarchy VM realm dependencies are available."}
     return {
@@ -493,8 +497,8 @@ def vm_setup_status(home=None):
             "Omarchy VM realm setup required: "
             + "; ".join(report["missing"])
             + ". " + manual_step(report["package_guidance"])
-            + "Run hermes realms vm install to build the base image; "
-            "host fallback is disabled."
+            + ("Run hermes realms vm install to build the base image; " if not report["base_image"]["present"] else "Run hermes realms vm doctor after correcting the missing prerequisites; ")
+            + "host fallback is disabled."
         ),
     }
 
@@ -761,7 +765,7 @@ class RealmIntegration:
                 raise OwnerError("Realm use is disabled for this conversation")
             separate = self.owners.separate(parent, **identity)
             self._command_on(separate, [a for a in arguments if a != '--separate'], {**identity, '_agent': True})
-            return self.status(separate)
+            return self.status(separate, session_id=identity["session_id"])
 
     def child_stopped(self, *, parent_session_id, child_session_id, **kw):
         parent = self.owners.resolve(session_id=parent_session_id)
@@ -787,57 +791,36 @@ class RealmIntegration:
         records = self.vm_records(owner) if self.kind(owner) == "omarchy-vm" else self.records(owner)
         return [record for record in records if record.get("status") == "running"]
 
-    def status(self, owner):
+    def status(self, owner, *, session_id=None):
         from .permission_transition import held_status
         permission = self.owners.permission(owner)
+        info = {"profile_home": str(self.home), "session_id": session_id,
+                "watch": {"local": "For a live desktop, use /realm watch or the Watch button above the Desktop composer.",
+                          "remote": "On the owning backend run hermes realms view ID over SSH. Run the printed SSH tunnel command on the viewing device and open the link there. Do not share the ticket."},
+                "regular_isolation": "The private desktop shares the host filesystem, network and kernel. Use $TMPDIR for Realm-local temp files; absolute /tmp is shared with the host."}
         if permission["state"] != "optional":
-            return held_status(self, owner, permission)
-        from .bridge import get_profile_viewer
-
-        viewer = get_profile_viewer(self.home)
-        rows = [
-            {
-                "id": r["id"],
-                "kind": "realm",
-                "state": "live" if r["status"] == "running" else r["status"],
-                "size": r["size"],
-                "window_count": self._window_counter.count(r) if r["status"] == "running" else None,
-                "controlled": viewer.is_controlled(r["id"]),
-                "error": r.get("cleanup_note"),
-            }
-            for r in self.records(owner)
-        ]
+            return {**held_status(self, owner, permission), **info, "selected_kind": None,
+                    "active_target": None, "failed_requested_kind": None}
+        from .status_snapshot import records
+        rows = records(self, owner)
         kind = self.kind(owner)
-        if kind == "omarchy-vm" or self._vm is not None:
-            try:
-                rows.extend(
-                    {
-                        "id": r["id"],
-                        "kind": "omarchy-vm",
-                        "state": "live" if r["status"] == "running" else r["status"],
-                        "size": None,
-                        "window_count": None,
-                        "controlled": viewer.is_controlled(r["id"]),
-                        "stats": self.vm.stats(r["id"]) if r["status"] == "running" else None,
-                        "memory_mb": r.get("memory"),
-                        "network": r.get("network"),
-                        "error": r.get("recovery_reason"),
-                    }
-                    for r in self.vm_records(owner)
-                )
-            except (OwnerError, ValueError, OSError):
-                # A status read must never take down the labwc rows with it.
-                pass
-        requested = self.owners.requested_kind(owner)
+        stored, requested, outcome = self.owners.selection(owner)
+        mode = self.owners.mode(owner, self.manager.config.default_mode)
+        live = [r for r in rows if r['kind'] == kind and r['state'] == 'live']
+        active = {k: live[0][k] for k in ('kind', 'id')} if len(live) == 1 and mode == 'realm' else None
+        selected = (stored or (kind if active else None)) if mode == 'realm' else None
+        failed = requested if outcome == 'failed' or (outcome is None and requested and requested != kind) else None
         return {
+            **info, "selected_kind": selected, "active_target": active,
+            "failed_requested_kind": failed, "request_state": outcome,
             "requested": requested is not None or bool(rows),
             "permission": permission,
             "requested_kind": requested or (kind if rows else None),
-            "mode": self.owners.mode(owner, self.manager.config.default_mode),
+            "mode": mode,
             "kind": kind,
             "realms": rows,
-            "setup": setup_status(driver_executable=self.driver_executable),
-            "vm_setup": vm_setup_status(self.home) if "omarchy-vm" in (kind, requested) else None,
+            "setup": setup_status(driver_executable=self.driver_executable, preflight=True),
+            "vm_setup": vm_setup_status(self.home),
         }
 
     def watch(self, owner, realm_id):
@@ -878,7 +861,7 @@ class RealmIntegration:
         if handler is None:
             raise ValueError(self.USAGE)
         result = handler(self, owner, parts[1:], identity)
-        return self.status(owner) if result is None else result
+        return self.status(owner, session_id=identity.get("session_id")) if result is None else result
 
     def _command_on(self, owner, arguments, identity):
         """``/realm on`` selects private routing; ``/realm on omarchy`` its kind.
@@ -934,30 +917,37 @@ class RealmIntegration:
             if requested not in KINDS:
                 raise ValueError("Use /realm on [omarchy]")
 
-            self.owners.request_kind(owner, requested)
-
-            # Check before retiring the old desktop or publishing a new kind.
-            setup = vm_setup_status(self.home) if requested == "omarchy-vm" else setup_status(driver_executable=self.driver_executable)
-            if not setup["ready"]:
-                raise SetupError(setup["message"])
-            if requested != previous_kind:
-                self._stop(owner)
-            self.owners.set_kind(owner, requested)
-            self.owners.set_mode(owner, "realm")
+            prior_selected = self.owners.kind(owner, None)
+            self.owners.request_kind(owner, requested, 'pending')
             try:
-                if requested == "omarchy-vm" or eager:
-                    # Setup eagerly starts both kinds; plain native /realm on
-                    # still selects lazy allocation for its first eligible tool.
-                    self.ready(owner)
-                if eager and Config.load(self.home) != self._activation_config:
-                    raise SetupError("Setup configuration changed during startup; prepare again")
-            except BaseException:
-                try:
+                # Check before retiring the old desktop or publishing a new kind.
+                setup = vm_setup_status(self.home) if requested == "omarchy-vm" else setup_status(driver_executable=self.driver_executable)
+                if not setup["ready"]:
+                    raise SetupError(setup["message"])
+                if requested != previous_kind:
                     self._stop(owner)
-                finally:
-                    self.owners.set_kind(owner, previous_kind)
-                    self.owners.set_mode(owner, previous_mode)
+                self.owners.set_kind(owner, requested)
+                self.owners.set_mode(owner, "realm")
+                try:
+                    if requested == "omarchy-vm" or eager:
+                        # Setup eagerly starts both kinds; plain native /realm on
+                        # still selects lazy allocation for its first eligible tool.
+                        from .bridge import get_profile_viewer
+                        get_profile_viewer(self.home)  # initialize control authority on activation, not on status
+                        self.ready(owner)
+                    if eager and Config.load(self.home) != self._activation_config:
+                        raise SetupError("Setup configuration changed during startup; prepare again")
+                except BaseException:
+                    try:
+                        self._stop(owner)
+                    finally:
+                        self.owners.set_kind(owner, prior_selected)
+                        self.owners.set_mode(owner, previous_mode)
+                    raise
+            except BaseException:
+                self.owners.request_kind(owner, requested, 'failed')
                 raise
+            self.owners.request_kind(owner, requested, 'selected')
 
     def _command_off(self, owner, arguments, identity):
         if arguments:
