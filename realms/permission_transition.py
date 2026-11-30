@@ -38,19 +38,19 @@ def middleware(service, *, tool_name, args, next_call, session_id=None, task_id=
         if tool_name == "terminal" and ("target" in args or "target" in (context.get("original_args") or {})):
             return json.dumps({"error_code": "realms_private_tool_required",
                                "error": "Nothing ran. Use realm_terminal for a private command."})
-        if not session_id or service.owners.resolve(allow_missing=True, session_id=session_id) is None:
+        owner = service.owners.resolve(allow_missing=True, session_id=session_id, **{
+            k: context.get(k) for k in ("runtime_session_id", "stored_session_id")}) if session_id else None
+        if owner is None:
             # Denied exactly as before, but say why: not an earlier chat awaiting review.
             return json.dumps({"error": UNBOUND, "error_code": "realms_session_unbound"})
-        if session_id:
-            service.owners.resolve(session_id=session_id, **{k: context.get(k) for k in ("runtime_session_id", "stored_session_id")})
-            # Dispatch IDs are trusted metadata, not arguments. New turn task
-            # aliases inherit a known owner's authority, including its hold.
-            # This also keeps clarification usable after a cold resume.
-            service.owners.bind(session_id=session_id, task_id=task_id)
-        owner = service.owners.resolve(session_id=session_id, task_id=task_id)
-        if session_id and service.owners.delegated(session_id) and (
-                tool_name in {"realm_terminal", "realm_computer", "computer_use"}
-                or (tool_name == "realm" and args != {"action": "status"})):
+        # bind validates conflicting task aliases itself. Its returned owner
+        # must still be the proven conversation; don't reread the entire ledger
+        # for each alias again on every ordinary tool call.
+        if task_id and service.owners.bind(session_id=session_id, task_id=task_id) != owner:
+            raise OwnerError("Conversation ownership changed")
+        device_action = tool_name in {"realm_terminal", "realm_computer", "computer_use"} or (
+            tool_name == "realm" and args != {"action": "status"})
+        if device_action and service.owners.delegated(session_id):
             return json.dumps({"error_code": "realms_parent_required",
                                "error": "Request the private operation from the owning parent chat."})
         state = service.owners.permission(owner)["state"]
