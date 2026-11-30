@@ -4,20 +4,19 @@
 
 | Control | Current target behavior |
 |---|---|
-| `/realm on [realm\|omarchy]` | Select/re-enable the kind. Plain `on` preserves the chosen kind. Regular allocation is lazy until a targeted operation; VM selection currently starts/reuses the guest. Consented setup eagerly starts either kind. |
+| `/realm on [realm\|omarchy]` | Select/re-enable the kind. Plain `on` preserves the chosen kind. Regular allocation is lazy until a targeted operation; VM selection currently starts/reuses the guest. |
 | `/realm status` | Inspect requested kind, readiness, live/stopped/recovery state and target diagnostics independently of CUA. |
 | `/realm size WIDTHxHEIGHT` | Resize the selected live target. |
 | `/realm watch` / Desktop Watch | Open a view-only viewer; observing does not grant input permission. |
-| Desktop Pop out | Open the target in a separate viewer window, initially view-only. |
 | `/realm repair` | Reset only the selected running target's CUA connection. |
 | `/realm off` / Disable | Revoke agent target use and pending setup intent, retaining the running target, workspace and human viewing. Not an escape to host execution. |
 | `/realm stop` / Stop | End owned compute while retaining modern workspace data. It does not disable future explicitly requested target use. |
 
-An explicit Disable persists across backend restarts. The agent's `on` action cannot clear it, switch kinds around it, or revoke pending setup intent. The user can re-enable with `/realm on` or the existing desktop setup review. An unset session preference is different: the agent may select a target when needed, even when the profile default is `host`. Ordinary tools and human viewing remain available while disabled.
+An explicit Disable persists across backend restarts. The agent's `on` action cannot clear it, switch kinds around it, or revoke pending setup intent. The user can re-enable with `/realm on` or the focused Desktop composer. An unset session preference is different: the agent may select a target when needed, even when the profile default is `host`. Ordinary tools and human viewing remain available while disabled.
 
 Save application changes before Stop: preserving workspace files/disks is not preserving unsaved application memory. Normal turn completion does not stop the target. Session finalization, owner loss or idle retirement end compute according to lifecycle policy while retaining modern workspaces. Restart reuses verified work with a fresh compute incarnation; missing receipts or unregistered work block silent replacement. Delete is a distinct destructive operation, not implied by Stop, Disable, Repair or viewer close. Stopped VM data is also subject to the retention policy below.
 
-Watch/Pop out require a local connection unless an explicit viewer tunnel is available. Authenticated owner-scoped renewal keeps a live viewer authorized without reopening it. Do not persist or publish viewer tickets. Ordinary transport loss reconnects with bounded backoff in view-only mode; revoked authorization is terminal and needs a fresh Watch. Human-control interruption retains exclusion until explicit recovery/handback, and unrelated parent work can continue. Never use a shell capture/input utility to bypass that exclusion.
+Desktop Watch opens a checked loopback URL only on a local Desktop connection. Request a fresh Watch if authorization expires. Use the backend CLI viewer over SSH for remote work. Do not persist or publish viewer tickets. Interrupted takeover stays excluded until verified recovery or handback. Never use a shell utility to bypass that exclusion.
 
 Viewing is not a guarantee of indefinite compute lifetime. A locked screen is also not a suspended or powered-off host; lock-independent operation needs native qualification on the intended setup.
 

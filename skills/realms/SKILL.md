@@ -27,84 +27,9 @@ never borrow another session's display, VM or credentials.
 
 ## Coding and testing loop
 
-1. Edit and build the normal project with ordinary tools. Keep that checkout as
-   the source of truth. Use its existing authentication for GitHub operations.
-2. Select the test target with `realm(action="on", kind="realm")` or
-   `realm(action="on", kind="omarchy-vm")`. Inspect `realm(action="status")` to
-   distinguish missing setup, a selected kind and a running target. If setup is
-   required, use the existing native setup/consent flow; do not silently install
-   packages or substitute the physical desktop.
-3. A VM does not contain the host project. Transfer only the selected test copy
-   with `realm(action="push", path=..., destination=...)`. Do not copy host
-   credentials, SSH agents, authentication directories or unrelated private data.
-4. Run commands in the selected target explicitly:
-   `terminal(target="realm", command=..., background=True)` for an application,
-   or a foreground call for a bounded build/diagnostic command. Use tracked
-   background execution, not foreground `nohup` or an untracked shell `&`.
-   Target results report `target_cwd`; do not adopt it as the parent directory.
-5. Use the existing `computer_use` tool for capture, click, typing and drag in
-   either kind. Capture the private desktop with `app="screen"`. Verify effects
-   in the actual application; a successful input response alone is not proof.
-6. Inspect results. Export guest-created changes deliberately with
-   `realm(action="pull", path=..., destination=...)`; compare them before
-   overwriting normal project files. Preserve both copies on a conflict.
-7. Continue normal editing or GitHub work with ordinary tools, without `off`,
-   guest login, credential forwarding or a separate publishing engine.
-
-## Subagents
-
-A delegated subagent shares its session's Realm: the same desktop, the same
-permissions, never more. Work that needs no desktop stays on the host. Use
-`realm(action="on", separate=true)` only when the task needs a clean isolated
-system of its own. The Realm belongs to the session, so finishing a subagent
-does not stop it. Parallel subagents in one Realm share its screen; the parent
-coordinates who drives it.
-
-## Failure and human control
-
-A failed target must not block ordinary work. Use status and explicit target
-terminal commands for diagnosis independently of the GUI driver. Do not repeat
-identical failed calls indefinitely or create a replacement guest to hide failure.
-Preserve the selected workspace and report a concrete blocker when necessary.
-
-If only the GUI driver was lost, use `realm(action="repair")` to retire that
-connection without replacing the target or its applications. Request a fresh
-capture and verify continuity. Never automatically replay uncertain input.
-
-Watch starts view-only. Human takeover pauses agent inspection/input on that target;
-an interrupted connection is not handback. Wait for explicit human recovery/handback,
-while unrelated parent work can continue. Do not use a shell screenshot, alternate
-input utility or `shot` to bypass human control or denied computer-use permission.
-
-When permitted, `realm(action="shot")` is an own-target screenshot fallback. Use
-its returned artifact path and metadata, not an invented guest path. A capture
-failure never permits host-display fallback. Cursor/overlay visibility is separate
-from screenshot success; verify pixels instead of inferring it from configuration.
-
-## Manual controls and safeguards
-
-`on`, `off`, `status`, `watch`, `size`, `stop`, `repair`, `shot`, `push` and `pull` remain
-available through the `realm` tool and `/realm` commands. They manage target use;
-they do not reroute the parent terminal or authorize physical-desktop control.
-Do not stop or switch targets after every turn or as a repair shortcut. Preserve
-unexported work before lifecycle operations; never equate stopping with permission
-to discard data. Closing a viewer is not a request to stop the target.
-
-An explicit Disable (`off`) persists until the user re-enables target use. If `on`
-is refused for this reason, continue ordinary work and ask the user to re-enable
-through `/realm on` or the desktop setup controls. Do not retry another kind or
-use terminal commands, administrative APIs or database edits to undo the override.
-
-Never inject host display variables, host buses, input sockets or device handles
-into a private operation. Do not change approval mode to make an action succeed.
-A VM is not unlimited containment, and a locked display is not a suspended host.
-Report measured readiness/resource information rather than fixed startup promises.
-Keep tool schemas and the conversation's system prompt stable across target changes.
-
-## Verification
-
-Require the intended owner/kind, decoded private captures, application-observed
-input effects, unchanged parent cwd/backend, and preserved project changes.
-Distinguish a running target from working computer-use, and component checks from
-an end-to-end application test. Never claim recovery, retention or cleanup solely
-because a management call returned successfully.
+1. Keep editing, building and using Git on the original backend. Select the requested kind with the `realm` tool's `on` action. Respect explicit Disable and review holds. Only the owning parent chat can perform private operations.
+2. If setup is missing, tell the user which owning-backend doctor, driver or VM preparation command status recommends. Wait for a new request. Never install host packages or change execution backend as a workaround.
+3. Use `realm_terminal(command=...)` for one confirmed private foreground shell command. Do not send `target` to stock terminal, attempt PTY/background/tracked process control, or retry a timed-out command without checking its effects.
+4. Use `realm_computer(action="capture")` for the selected screen. Capture before each click, drag, key or type action and again to verify the effect. Never substitute stock `computer_use`, an ambient display, a shell input utility or another chat. On failure report the cause; repair the selected driver and capture again rather than replaying input. Handback belongs to the human.
+5. Regular Realms share the host filesystem. For a VM, use `realm(action="push", path=..., destination=...)` and `pull` with an explicit new host destination. Copy only the selected test files, not tokens, SSH keys or a whole home. Compare the export with the normal checkout before merging it.
+6. Use `realm(action="status")` for diagnostics. Watch and review are manual; do not request or relay viewer tickets. Save work before Stop, which ends compute and retains modern workspace files. Disable is not Stop; neither means Delete. A held legacy desktop may have only volatile storage: do not stop, replace or retire it. Ask the user to preserve work on the original runtime.

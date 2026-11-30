@@ -2,6 +2,8 @@
 
 Realms is an optional Hermes plugin that gives an agent a private Linux desktop for testing GUI and desktop software. The agent opens, clicks and screenshots apps inside the Realm, never on your screen, pointer or clipboard. Its ordinary work (terminal, files, git) stays where it was.
 
+Requires official Hermes Agent **0.23.5 or later**. No host patch or custom Desktop build is required. Native compositor and VM acceptance is separate from plugin compatibility; see [setup](docs/setup.md).
+
 ## Two kinds
 
 | Kind | What it is | Use it when |
@@ -11,7 +13,7 @@ Realms is an optional Hermes plugin that gives an agent a private Linux desktop 
 
 ## Using it
 
-Just ask the agent. It picks a Realm when it needs to test something, and asks you to approve setup the first time.
+Prepare the owning profile once, then ask the agent to test in a Realm. `realm_terminal` runs one confirmed foreground command. `realm_computer` captures the private screen and delivers one confirmed input after a fresh capture. Stock `terminal` stays on its original backend; stock `computer_use` is not a Realm tool.
 
 Manual controls, if you want them:
 
@@ -28,25 +30,16 @@ Manual controls, if you want them:
 | `/realm pull GUEST_PATH LOCAL_PATH` | Copy a file or folder out of the Omarchy VM. |
 | `hermes realms list` / `hermes realms vm list` | Table of Realms in this profile, running first (`--json` for scripts). |
 | `hermes realms view [ID]` | Print a private link to a running Realm's or VM's live screen, view-only. Works over SSH (it prints the `ssh -L` command) or `--tailnet`. See [From a terminal](docs/user-guide.md#from-a-terminal). |
-| `hermes chat` footer | The running Realm under the composer: `Down` to select, `Enter` shows it (in the terminal on kitty-graphics terminals, else the browser), `b`/`v` the other place, `s` shot, `x x` stop. The status bar shows `◈ live` / `◈ control` / `◈ review` where Hermes supports plugin badges. See [In the footer](docs/user-guide.md#in-the-hermes-chat-footer). |
-| **Delete workspace…** in the ⋯ menu | Permanently delete a stopped Realm's retained workspace (Desktop app). |
+| Desktop composer | Status, select either kind, Disable, Stop and local Watch in the system browser for the focused chat. |
+| `hermes realms delete` / `hermes realms vm delete` | Interactive administrative deletion of a verified stopped workspace. See [Delete](docs/safety.md#explicit-administrative-delete). |
 
 ## Install
 
-```sh
-hermes plugins install Zeus-Deus/hermes-realms
-hermes plugins enable hermes-realms
-```
+Enable `hermes-realms` in the intended backend profile. Restart that backend after checking the [legacy safety notes](docs/safety.md#legacy-upgrade-safety). In Desktop, enable **Settings → Plugins → Realms** separately. Opening Settings does not install a driver or change permissions. See [manual preparation and differences from PR 104567](docs/setup.md).
 
-Linux x86-64 only. Enabling shows a setup review before anything is installed. In the Desktop app, also turn on **Settings → Plugins → Realms** for the session controls.
+## Upgrading an existing profile
 
-## Known limitations
-
-- **Sub-agents** share the session's Realm. One that doesn't need a desktop works on the host as usual. One that does joins the session's Realm, or starts it if there isn't one yet; the parent stays on the host unless it chooses to go in. A sub-agent gets its own clean Realm only when it asks for one (`separate`). Either way it never gets more than its parent (a parent's `/realm off` or pending `/realm review` applies to it too, including after a separate Realm was started), and the Realm belongs to the session: it stops when the session ends or idles out, not when a sub-agent finishes. Parallel sub-agents in one Realm share its screen; the parent coordinates them. Sharing also means shared control: any sub-agent using the session Realm can stop it or switch its kind for everyone in the session, and a sub-agent turning a Realm on sets the session's mode to Realm.
-- **`realms_session_unbound`:** tools pause with this when Realms never saw the conversation start (older Hermes versions could skip the start hook for parallel sub-agents). Start a new conversation or restart the backend.
-- **Chats started before this upgrade:** enabling the plugin lists how many earlier chats never used a Realm. Accepting the setup lets all of them run on your normal desktop again (the agent works outside the Realm, and a Realm is still available as a tool). This one decision covers all of them. Earlier chats that did use a Realm still need `/realm review` once in that chat; until then their tools fail with `legacy_permission_review_required`. If Realms was already enabled, run `/realm review unused` (or `hermes realms review unused`; add `--dry-run` to only count). New chats aren't affected.
-- **If Realms fails to load** (for example a missing Python dependency right after enabling), tools pause with `realms_load_failed` and the real error only in chats that use a Realm or still need `/realm review`; other chats keep working. `/realm status` shows the cause. Restart Hermes, or run `hermes pm repair` and restart.
-- **Physical screen lock:** not tested.
+Keep the original profile, ownership database, resource records, workspace paths and VM images together. No reinstallation of existing work is part of this port. An older chat with no evidence of Realm use can be reviewed manually; a chat with recorded or uncertain legacy use stays held. Do not delete the ledger or disable the plugin to release a hold. Before retiring a legacy volatile desktop, export and verify your work on the old runtime.
 
 ## More
 

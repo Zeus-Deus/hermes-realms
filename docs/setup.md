@@ -9,63 +9,32 @@ Two session-owned targets are available:
 
 Enabling the plugin makes these capabilities available; ordinary coding does not allocate a desktop. An explicit target failure never falls back to the physical desktop. Normal host coding authority is not permission to drive that desktop.
 
-## Enable once, not once per task
-The feature is **disabled by default** at discovery:
+## Enable and prepare the owning backend
 
-- Native discovery inventories `kind: standalone` without importing its Python until `plugins.enabled` includes `hermes-realms`. Explicit `plugins.disabled` wins.
-- Its hooks, model tool, slash command, administrative CLI and skill are absent while disabled. Discovery does not download a driver or start a compositor, scope, viewer listener or Desktop contribution.
-- Backend activation is per profile, without inheriting another profile's configuration. The dashboard API follows that activation gate.
-- The Desktop half is a separate opt-in in Settings → Plugins (`defaultEnabled: false`). Enabling only the UI grants no backend authority.
+Requires **official Hermes Agent >= 0.23.5**, with no patch. The same plugin uses the same public APIs on builds that also contain PR 104567. Use a Linux x86-64 backend for the pinned driver. Inspect the intended connection and profile; `hermes -p NAME ...` selects a named profile. Before restarting a backend with older active Realms, read [legacy upgrade safety](safety.md#legacy-upgrade-safety).
 
-The two controls affect different layers:
-
-- **Desktop plugins → Realms** enables session viewing/management controls in the app.
-- **Agent plugins → Applies to → hermes-realms** enables capabilities on the selected connected gateway profile.
-
-Agent-plugin enablement reviews the pinned Cua release, checksums and profile-local destination. **Set up and enable** authorizes that setup and its readiness checks. Cancelling before confirmation leaves enablement unchanged. Failed verification or missing prerequisites do not authorize fallback to the host display.
-
-Hermes shows this review before it installs the plugin's declared Python dependencies (PyYAML, FastAPI, Uvicorn, websockets), so the review imports none of them. If settings cannot be read yet, setup is reported as not done. Setup then runs after the dependencies are installed and rewrites its readiness record.
-
-After changing Python activation, restart the owning backend and start a new conversation rather than changing an existing conversation's cached tool schemas. Read [Legacy upgrade safety](safety.md#legacy-upgrade-safety) before restarting a backend with older active Realms.
-
-## Coding and testing
-The agent can discover the bundled `hermes-realms:realms` skill and existing Hermes computer-use capability, including through deferred tool discovery. Users do not need to supply slash commands.
-
-1. Edit/build the normal project using ordinary tools and its existing host authentication.
-2. Select the requested kind, or choose the kind appropriate to the task. Missing prerequisites lead to the existing native setup/consent flow, not an improvised installer or another desktop.
-3. For a VM, copy only the selected test files. There is no host-home mount or implicit synchronization.
-4. Run a target operation with `terminal(target="realm", ...)`. Use tracked background execution for a GUI application. The result's `target_cwd` belongs to that target, not the parent project.
-5. Use the existing `computer_use` tool for capture, click, typing and drag. `app="screen"` captures the selected private desktop. Verify application effects, not merely a successful input response.
-6. Export guest changes deliberately, inspect them and resolve conflicts in the normal project.
-7. Continue normal editing or GitHub work with ordinary tools. No `/realm off`, guest GitHub login, credential forwarding or custom publisher is required.
-
-Targets are owned by conversation, profile and connection, with generation/endpoint validation. Another conversation's resource is not a fallback. Regular Realms can access the existing host project filesystem; VM projects must be transferred explicitly.
-
-## Setup and recovery
-The pinned driver installer supports **Linux x86-64 only**. A regular Realm needs labwc, `setpriv` (from util-linux), Xwayland, WayVNC, grim, wlr-randr, bubblewrap, D-Bus/AT-SPI, a working systemd user manager and the appropriate renderer prerequisites. Realms launches its private labwc without gaining file capabilities, leaving the host labwc binary and Hyprland configuration unchanged.
-
-An ordinary chat does not show a setup warning just because the plugin is enabled. When private testing is requested, ready prerequisites can be reused; otherwise the conversation offers the selected kind's setup action. The review distinguishes gateway-host packages from profile-local driver/base files. Supported Arch package installation uses native Polkit authorization, never a password in chat. Other hosts or missing KVM/key/privilege requirements may require an explicit blocker or administrator preparation.
-
-Setup progress comes from the actual job. Reopening the chat observes that job, and stale owner/config/source confirmation is rejected. Cancelling a review starts nothing; cancellation does not mean already installed shared components are uninstalled. A completed download alone does not establish readiness.
-
-When an agent's native Desktop/TUI request encountered missing setup, successful setup can resume that same conversation at an idle boundary. The backend rechecks the owner, selected kind, permissions and cancellation state. It asks the agent to reevaluate the current task, not replay an old command or click. Manual setup without a recorded agent request does not launch an unsolicited turn. Cancelled or uncertain continuation attempts are not automatically replayed. Setup readiness and continuation completion are separate states; a ready target does not prove the test finished.
-
-Advanced/manual CLI preparation remains available:
+Install the plugin through the normal plugin manager and enable `hermes-realms` for the profile. Restart that backend and use a new chat for fresh tool discovery. In Desktop, enable **Settings → Plugins → Realms** separately. Neither enablement nor opening the settings page installs system packages, approves a tool operation or converts old permissions.
 
 ```sh
 hermes plugins enable hermes-realms
 hermes realms --help
 hermes realms doctor
 hermes realms install-driver
+hermes realms vm doctor
+hermes realms vm install
 ```
 
-Use `hermes -p NAME ...` for a named profile. CLI enablement also requires setup consent (default **No**); noninteractive callers must supply the exact profile/key/revision consent shown by that flow. Force/install flags are not substitutes for consent.
+Install only the prerequisites for the kind you need. A regular Realm needs labwc, setpriv, Xwayland, WayVNC, grim, wlr-randr, bubblewrap, D-Bus/AT-SPI, a working systemd user manager and a compatible renderer. `install-driver` checks the pinned release before installing it under the selected profile’s `plugin-data/hermes-realms/bin/`; an approved local archive can be supplied with `--archive`. For the VM, verify KVM, QEMU, firmware, SSH and storage before the separate base install. See [Omarchy VM](vm.md). Re-run doctor and request the original operation again. Setup never replays a command or input, and driver readiness alone does not prove an application works.
 
-`hermes realms install-driver` installs the pinned cua-driver 0.23.2 into the active profile's `plugin-data/hermes-realms/bin/cua-driver`, verifies its checksum and execution, and leaves global binaries and packaged source untouched. `--archive /path/to/approved-release.tar.gz` uses an existing approved archive. `--target` is an administrative export override, not the runtime configuration. A valid installation can be reused without another download. Driver verification alone is not completed profile setup.
+## What changed from PR 104567
 
-A broken GUI driver does not disable ordinary tools or target diagnostics. For a running target, `/realm repair` retires only its CUA connection; the next computer-use reconnects. Verify a fresh capture and application continuity. Repair does not reinstall the OS, allocate a substitute guest or replay uncertain input. Missing privileges, unavailable guests and damaged ownership remain explicit failures.
+- Request private execution by name: `realm_terminal` for a bounded, one-off shell and `realm_computer` for private capture, click, drag, text and keys. No target argument on stock `terminal`; no stock `computer_use` for a chat with a Realm. Ordinary commands, files and Git still use their configured backend. A regular Realm shares files; the VM requires explicit `push`/`pull` with checked destinations.
+- Commands, VM file copies requested by the agent, and private computer operations require one-operation consent. An unavailable prompt refuses the operation. No PTY, tracked background job, process reattachment, persistent shell/cwd or implicit file routing. No unrestricted driver override, arbitrary window/PID input, input replay or physical-screen fallback. Capture again before every input and to verify its effect. Human takeover excludes agent operations.
+- Private actions belong to the parent chat. Delegation does not grant a subagent its own desktop or independent input authority. A fresh conversation requires a trusted create event; a first turn, missing metadata or a resumed session is not proof. A surface without sufficient lifecycle metadata may need manual review or may refuse access.
+- `/realm review` is manual. A past whole-session execution cannot be certified retired by this backend; see [permission review](safety.md#review-earlier-execution-permissions). No enable-time bulk conversion, setup wizard, setup progress in the composer or automatic turn after setup.
+- Desktop uses the focused composer, not conversation-list/tile badges or a status stack. Local Watch opens the system browser; no embedded/pop-out pane, remote loopback guessing or focused-chat actions from a profile-wide settings page. For a remote backend use `hermes realms view` there and its stated SSH tunnel or explicit tailnet option. There is no classic CLI footer, keyboard shortcut, in-terminal live graphic or status badge; use `/realm status`, `/realm shot` and CLI `view` instead.
+- Stop ends compute, not stored work; Disable ends agent use, not compute. Delete and profile-wide storage management use the owning backend's administrative CLI. [Safety and retention](safety.md) describes the separate confirmation, default stopped-VM expiry and recovery limits.
 
-## Host APIs
-The plugin requires the generic consented native-plugin setup, session ownership, execution-context and Desktop viewer APIs described in [NousResearch/hermes-agent#103690](https://github.com/NousResearch/hermes-agent/pull/103690). Do not advertise compatibility with hosts lacking those interfaces. Optional terminal and computer-use routing uses generic target resolvers, not a Realms-specific override of the parent's environment.
+## If the plugin is unavailable
 
-Runtime, Desktop, dashboard and skill live together in this repository. Desktop builds discover this same `desktop/plugin.js`; there is no second implementation or dependency on a separately installed `realms` Python package. Original MIT attribution and all vendored noVNC/pako notices are preserved.
+If disabled or absent, none of its three tools exists, but its middleware is also absent: stock host tools are **not** disabled. Do not run old targeted calls or resume protected chats that way. When the entry point runs but its runtime/config is broken, its guard refuses protected or ambiguous calls. A missing entry file, manifest rejection or a host that cannot load *any* plugin code cannot provide that guard. Repair the installation on the owning backend; never substitute a host command for refused private work.
