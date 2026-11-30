@@ -108,6 +108,31 @@ def test_capture_binds_one_input_to_same_epoch(private_screen, monkeypatch):
     refused = handle_function_call('realm_computer', {'action': 'click', 'x': 0, 'y': 0}, session_id='child')
     assert 'capture' in json.loads(refused).get('error', '') and not (directory/'effect').exists()
 
+def test_batch_validates_and_approves_each_input(private_screen, monkeypatch):
+    from tools import approval
+    service, _, _, directory = private_screen
+    call = register(service, model={'provider':'custom', 'default':'screen', 'supports_vision':True})
+    actions = [{'action':'click','x':0,'y':0}, {'action':'type','text':'hello'}]
+    rules = []
+    def consent(name, reason, rule_key):
+        rules.append(rule_key)
+        return {'approved': allow or 'type' not in rule_key}
+    monkeypatch.setattr(approval, 'request_tool_approval', consent)
+    allow = False
+    call('capture')
+    assert 'not approved' in json.loads(call('batch', actions=actions))['error']
+    assert not (directory/'effect').exists() and len(rules) == 2
+    allow = True
+    for invalid in [[], actions * 5, [*actions, {'action':'batch'}], [*actions, {'action':'click','x':1,'y':0}]]:
+        assert 'error' in json.loads(call('batch', actions=invalid))
+        assert not (directory/'effect').exists()
+    call('capture'); before = set((service.home/'cache/images').rglob('*.png'))
+    after = call('batch', actions=actions)
+    info = after['meta'] if isinstance(after, dict) else json.loads(after)
+    assert Path(info['screenshot_path']).exists() and (directory/'effect').read_text() == '0'
+    assert len(set((service.home/'cache/images').rglob('*.png')) - before) == 1
+    assert rules[-2:] == ['realms:realm:click:desktop','realms:realm:type:desktop']
+
 @pytest.fixture
 def pixel_endpoint():
     """Loopback provider fixture: report the actual first pixel, not a canned description."""

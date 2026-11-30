@@ -21,6 +21,33 @@ FIELDS = {'capture': (), 'click': ('x', 'y'), 'type': ('text',), 'key': ('key',)
 COORDS = {'x', 'y', 'from_x', 'from_y', 'to_x', 'to_y'}
 
 
+MAX_BATCH = 8
+
+
+def freeze(args):
+    if not isinstance(args, dict):
+        raise ValueError('Expected a private desktop request')
+    args = dict(args)
+    if args.get('action') != 'batch':
+        validate(args)
+        return args
+    steps = args.get('actions')
+    if set(args) != {'action', 'actions'} or not isinstance(steps, list) or not 1 <= len(steps) <= MAX_BATCH:
+        raise ValueError('A batch needs 1–8 input actions')
+    frozen = []
+    for step in steps:
+        if not isinstance(step, dict):
+            raise ValueError('Expected an input action')
+        step = dict(step)
+        validate(step)
+        if step['action'] == 'capture' or 'capture_after' in step:
+            raise ValueError('A batch captures only at the end')
+        if frozen and step['action'] not in ('key', 'type'):
+            raise ValueError('Only the first batch action may use the pointer; inspect another frame first')
+        frozen.append(step)
+    return {'action': 'batch', 'actions': frozen}
+
+
 def validate(args):
     action = args.get('action')
     optional = {'click': {'button', 'click_count'}, 'scroll': {'amount'}}.get(action, set())
@@ -84,7 +111,7 @@ def _image(reply):
     return (width, height), data
 
 
-def use(service, owner, session_id, lease, selection, args, approved_policy):
+def use(service, owner, session_id, lease, selection, args, approved_policy, check_grant):
     from .viewer_state import ControlAuthority
     launch = lease.context.computer_use
     if not launch:
@@ -97,9 +124,11 @@ def use(service, owner, session_id, lease, selection, args, approved_policy):
     env = {**lease.context.env_set, 'PATH': '/usr/bin:/bin', 'CUA_DRIVER_RS_TELEMETRY_ENABLED': '0'}
     mode, data = approved_policy
     epoch = ControlAuthority.read_agent_epoch(service.home / 'realms/viewer', launch.session_name)
-    inputs = args['action'] != 'capture'
+    batch = args['action'] == 'batch'
+    steps = args['actions'] if batch else ([] if args['action'] == 'capture' else [args])
+    inputs = bool(steps)
     def check():
-        lease.check(); selection.check()
+        check_grant(); lease.check(); selection.check()
         if policy(session_id) != approved_policy:
             raise PermissionError('Computer-use policy changed; approve a fresh request')
     check()
@@ -111,7 +140,7 @@ def use(service, owner, session_id, lease, selection, args, approved_policy):
         if previous is None or previous[0] != binding:
             raise PermissionError('A fresh private capture is required before input')
         width, height = previous[1]
-        if any(args[k] >= (width if k.endswith('x') else height) for k in COORDS & args.keys()):
+        if any(step[k] >= (width if k.endswith('x') else height) for step in steps for k in COORDS & step.keys()):
             raise ValueError('Coordinate is outside the captured screen')
     key = binding, getattr(lease, 'frame_grant', None)
     cached = lease.driver
@@ -136,23 +165,27 @@ def use(service, owner, session_id, lease, selection, args, approved_policy):
             if not isinstance(reply, dict) or reply.get('error') or reply.get('isError') or reply.get('is_error'):
                 raise RuntimeError('Private driver refused; do not replay input')
             return reply
-        with ControlAuthority.agent_dispatch(service.home / 'realms/viewer'):
+        def attest():
             check()
             if launch.desktop_attestor and launch.desktop_attestor() != desktop:
                 raise PermissionError('Guest desktop changed')
-            if inputs:
-                name = {'key': 'press_key', 'type': 'type_text'}.get(args['action'], args['action'])
-                body = {k: args[k] for k in FIELDS[args['action']]}
+        for step in steps:
+            with ControlAuthority.agent_dispatch(service.home / 'realms/viewer'):
+                attest()
+                name = {'key': 'press_key', 'type': 'type_text'}.get(step['action'], step['action'])
+                body = {k: step[k] for k in FIELDS[step['action']]}
                 if name == 'click':
-                    body['button'] = args.get('button', 'left')
-                    if args.get('click_count') == 2:
+                    body['button'] = step.get('button', 'left')
+                    if step.get('click_count') == 2:
                         name = 'double_click'
                 if name == 'scroll':
-                    body['amount'] = args.get('amount', 3)
+                    body['amount'] = step.get('amount', 3)
                 call(name, {**body, 'target': {'kind': 'desktop', 'display_id': 'primary'}, 'session': launch.session_name})
                 check()
-                if not args.get('capture_after'):
-                    return {'action': args['action'], 'message': 'Input sent. Capture to verify the effect.'}
+        if inputs and not batch and not args.get('capture_after'):
+            return {'action': args['action'], 'message': 'Input sent. Capture to verify the effect.'}
+        with ControlAuthority.agent_dispatch(service.home / 'realms/viewer'):
+            attest()
             call('set_config', {'session': launch.session_name, 'key': 'capture_scope', 'value': 'desktop'})
             size, pixels = _image(call('get_desktop_state', {'session': launch.session_name}))
             check()
@@ -165,6 +198,11 @@ def use(service, owner, session_id, lease, selection, args, approved_policy):
             lease.last_capture = (identity, repeats) if result.path else None
             lease.frame = (binding, size) if result.path else None
             return result
+    except Exception as exc:
+        lease.close_driver()
+        if batch:
+            raise RuntimeError(f'Batch stopped: {exc}. Some input may have landed; capture before doing more, do not replay.') from exc
+        raise
     except BaseException:
         lease.close_driver()
         raise

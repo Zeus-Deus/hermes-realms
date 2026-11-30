@@ -12,15 +12,21 @@ def _schema(name, description, properties, required):
         'additionalProperties': False}}
 
 
+INPUT_FIELDS = {
+    **{key: {'type': 'integer'} for key in sorted(private_computer.COORDS)},
+    'button': {'enum': ['left', 'middle', 'right']}, 'click_count': {'enum': [1, 2]},
+    'direction': {'enum': ['up','down','left','right']}, 'amount': {'type': 'integer', 'minimum': 1, 'maximum': 50},
+    'text': {'type': 'string'}, 'key': {'type': 'string'}}
+INPUT_ACTIONS = [action for action in private_computer.FIELDS if action != 'capture']
 SCHEMAS = {
-    'realm_terminal': _schema('realm_terminal', 'Run a command on the selected private desktop. Use background=true, then poll/log/kill with the returned job_id. No PTY, command input or host fallback.', private_jobs.PROPERTIES, []),
-    'realm_computer': _schema('realm_computer', 'Capture the selected private desktop, then click, drag, type or press a key. Screenshots are saved on the owning backend. Hermes vision routing may send a preview to its configured auxiliary vision model. A fresh capture is required before each input. Never guess coordinates or use a host desktop as fallback.', {
-        'action': {'type': 'string', 'enum': list(private_computer.FIELDS)},
-        **{key: {'type': 'integer'} for key in sorted(private_computer.COORDS)},
-        'button': {'enum': ['left', 'middle', 'right']}, 'click_count': {'enum': [1, 2]},
-        'direction': {'enum': ['up','down','left','right']}, 'amount': {'type': 'integer', 'minimum': 1, 'maximum': 50},
-        'capture_after': {'type': 'boolean', 'description': 'Return the resulting private screen without another capture call.'},
-        'text': {'type': 'string'}, 'key': {'type': 'string'}}, ['action']),
+    'realm_terminal': _schema('realm_terminal', 'Run command on the selected private target (children inherit it); background=true returns job_id for action=poll/log/kill. No PTY or host fallback.', private_jobs.PROPERTIES, []),
+    'realm_computer': _schema('realm_computer', 'Capture first. For a known sequence use action=batch, actions=[{action:click,x,y},{action:type,text},{action:key,key}]; one final screenshot. Only the first step may use the pointer. Inspect before uncertain input. No host fallback or blind replay. Captures may use configured auxiliary vision.', {
+        'action': {'type': 'string', 'enum': [*private_computer.FIELDS, 'batch']},
+        **INPUT_FIELDS,
+        'capture_after': {'type':'boolean', 'description':'Return the screen after a single input.'},
+        'actions': {'type':'array', 'minItems':1, 'maxItems':private_computer.MAX_BATCH,
+                    'items': {'type':'object', 'properties': {'action':{'enum':INPUT_ACTIONS}, **INPUT_FIELDS},
+                              'required':['action'], 'additionalProperties':False}}}, ['action']),
 }
 
 
@@ -54,8 +60,7 @@ def execute(service, name, args, *, session_id, task_id=None):
         command = private_jobs.validate(args)
         purpose = 'terminal'
     elif name == 'realm_computer':
-        args = dict(args)
-        private_computer.validate(args)
+        args = private_computer.freeze(args)
         purpose, command = 'cua', None
     else:
         raise ValueError('Unsupported private operation or arguments; no host fallback')
@@ -76,7 +81,10 @@ def execute(service, name, args, *, session_id, task_id=None):
         settings = private_jobs.limits(service.home, args)
     selection = select_for(service, purpose, command=command, session_id=session_id, task_id=task_id)
     policy = private_computer.policy(session_id) if purpose == 'cua' else None
-    _consent(session_id, owner, service.kind(owner), {'command': command} if purpose == 'terminal' else args)
+    operations = [{'command': command}] if purpose == 'terminal' else args.get('actions', [args])
+    approved_kind = service.kind(owner)
+    for operation in operations:
+        _consent(session_id, owner, approved_kind, operation)
     # For a separate desktop, lock the parent before the child's target lock.
     # Stop/continuation and parent Disable must serialize with final dispatch.
     parent_guard = service.owners.activation_guard(grant[0]) if grant and grant[0] != owner else nullcontext()
@@ -103,7 +111,7 @@ def execute(service, name, args, *, session_id, task_id=None):
                     lease.frame_grant = grant
                 from dataclasses import replace
                 target = {"kind": lease.target_kind, "id": lease.target_id}
-                result = private_computer.use(service, owner, session_id, lease, selection, args, policy)
+                result = private_computer.use(service, owner, session_id, lease, selection, args, policy, check_grant)
                 return (replace(result, verified_target=target) if isinstance(result, Capture)
                         else {**result, 'verified_target': target})
             # The helper is inert until finish_launch checks the same selection
