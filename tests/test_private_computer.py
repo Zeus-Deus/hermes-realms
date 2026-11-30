@@ -8,7 +8,7 @@ from test_realms_target_selection import selected_service  # noqa: F401
 
 
 def test_capture_binds_one_input_to_same_epoch(selected_service, monkeypatch, tmp_path):
-    from tools import approval_prompt
+    from tools import approval, approval_prompt
     service, owner, starts, record, persist, authority = selected_service
     contexts, tools = runtime('target_contexts'), runtime('private_tools')
     directory = tmp_path / 'gui'
@@ -35,7 +35,8 @@ elif verb=='call':
     driver.chmod(0o700)
     launch = contexts.DriverLaunch(str(driver), str(directory), record['id'], True)
     monkeypatch.setitem(contexts._BUILDERS, 'realm', lambda *a: contexts.PrivateLaunch(computer_use=launch))
-    monkeypatch.setattr(approval_prompt, 'request_elicitation_consent', lambda *a, **kw: 'accept')
+    monkeypatch.setattr(approval_prompt, 'request_elicitation_consent', lambda *a, **kw: pytest.fail('duplicate Realm approval'))
+    monkeypatch.setattr(approval, 'request_tool_approval', lambda *a, **kw: {'approved': True})
     def call(action, **kw):
         return tools.execute(service, 'realm_computer', {'action':action, **kw}, session_id='parent')
     with pytest.raises(PermissionError, match='capture'):
@@ -60,6 +61,10 @@ elif verb=='call':
     assert (directory/'effect').read_text() == '0'
     with pytest.raises(PermissionError, match='capture'):
         call('click', x=0, y=0)
+    call('capture')
+    assert call('click', x=0, y=0, capture_after=True)['_multimodal']
+    assert call('scroll', direction='down', amount=3, capture_after=True)['_multimodal']
+    call('click', x=0, y=0, button='right', click_count=2)
     # The same child session id may be continued. A prior incarnation's
     # capture cannot authorize the continued child's first input.
     from hermes_cli.plugins import get_plugin_manager

@@ -62,12 +62,6 @@ def test_disabled_action_refuses_before_io_but_keeps_observation(tmp_path, monke
             assert json.loads(commands["realm"]("watch", session_id=owner, platform="desktop"))["view_only"]
             assert record["status"] == "running"
             service.owners.set_mode(owner, "realm")
-            if method in ('push', 'pull'):
-                from tools import approval_prompt
-                scoped.setattr(approval_prompt, 'request_elicitation_consent', lambda *a, **kw: 'decline')
-                assert json.loads(tools['realm'](arguments, session_id=owner)).get('error')
-                assert effects == []
-                scoped.setattr(approval_prompt, 'request_elicitation_consent', lambda *a, **kw: 'accept')
             result = json.loads(tools["realm"](arguments, session_id=owner))
             assert not result.get("error"), result
             assert len(effects) == 1

@@ -16,27 +16,29 @@ SCHEMAS = {
     'realm_computer': _schema('realm_computer', 'Capture the selected private desktop, then click, drag, type or press a key. A fresh capture is required before each input. No host fallback.', {
         'action': {'type': 'string', 'enum': list(private_computer.FIELDS)},
         **{key: {'type': 'integer'} for key in sorted(private_computer.COORDS)},
+        'button': {'enum': ['left', 'middle', 'right']}, 'click_count': {'enum': [1, 2]},
+        'direction': {'enum': ['up','down','left','right']}, 'amount': {'type': 'integer', 'minimum': 1, 'maximum': 50},
+        'capture_after': {'type': 'boolean', 'description': 'Return the resulting private screen without another capture call.'},
         'text': {'type': 'string'}, 'key': {'type': 'string'}}, ['action']),
 }
 
 
 def _consent(session_id, owner, kind, args):
-    from tools.approval_context import reset_current_session_key, set_current_session_key
-    from tools.approval_prompt import request_elicitation_consent
-    token = set_current_session_key(session_id)
+    from tools.approval_context import get_current_session_key, reset_current_session_key, set_current_session_key
+    from tools.approval import check_all_command_guards, request_tool_approval
+    # Keep the host's actual gateway approval queue. Plain CLI dispatch may
+    # have no key yet; in that case bind this specific conversation.
+    token = set_current_session_key(get_current_session_key(default='') or session_id)
     try:
-        if set(args) == {'command'}:
-            from tools.approval import check_all_command_guards
-            # Plugin-owned execution must not turn an operator deny into an
-            # overridable question. Apply the stricter local policy to both
-            # kinds, to the original command rather than a quoted launcher.
+        if 'command' in args:
             verdict = check_all_command_guards(args['command'], 'local', has_host_access=True)
             if verdict.get('approved') is not True:
                 raise PermissionError('Hermes command policy did not approve this private command. Nothing ran.')
-        # JSON quoting makes newlines/control characters visible in the prompt.
-        message = json.dumps({'conversation': owner, 'private_desktop': kind, 'operation': args}, ensure_ascii=True)
-        if request_elicitation_consent(message, 'Allow this private Realm operation once?', surface='realms-operation') != 'accept':
-            raise PermissionError('Realm operation not approved. Nothing ran.')
+        elif args['action'] != 'capture' and not private_computer.bypass(session_id):
+            reason = json.dumps({'conversation': owner, 'private_desktop': kind, 'operation': args}, ensure_ascii=True)
+            verdict = request_tool_approval('realm_computer', reason, rule_key=f"realms:{kind}:{args['action']}:desktop")
+            if verdict.get('approved') is not True:
+                raise PermissionError('Private desktop input not approved. Nothing ran.')
     finally:
         reset_current_session_key(token)
 
@@ -51,6 +53,7 @@ def execute(service, name, args, *, session_id, task_id=None):
         command = private_jobs.validate(args)
         purpose = 'terminal'
     elif name == 'realm_computer':
+        args = dict(args)
         private_computer.validate(args)
         purpose, command = 'cua', None
     else:

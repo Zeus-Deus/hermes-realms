@@ -67,10 +67,7 @@ def test_transfer_dispatch_preserves_literal_paths(tmp_path, monkeypatch, surfac
                             if surface == "tool" else commands["realm"](shlex.join([action, source, destination]), **identity))
         assert result == {"dispatched": True}
         assert seen == [(record["id"], source, destination)]
-        if surface == 'tool':
-            assert prompts[0]['operation'] == {action: [source, destination], 'vm': record['id']}
-        else:
-            assert not prompts
+        assert not prompts
     finally:
         service._vm = None
         for callback in teardown:

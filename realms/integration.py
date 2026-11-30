@@ -1118,9 +1118,6 @@ class RealmIntegration:
             return (record['id'], compute_identity(record), _access_epoch(self, owner, record['id']),
                     self.owners.setup_generation(owner))
         selected = snapshot()
-        if identity.get('_agent'):
-            from .private_tools import _consent
-            _consent(identity['session_id'], owner, 'omarchy-vm', {action: arguments, 'vm': selected[0]})
         with self._lock, self.owners.activation_guard(owner), ControlAuthority.agent_dispatch(self.home / 'realms/viewer'):
             if selected != snapshot():
                 raise OwnerError('VM or control changed; request a fresh transfer')

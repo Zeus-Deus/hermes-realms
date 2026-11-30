@@ -125,11 +125,11 @@ def test_parallel_subagents_cold_selecting_the_session_realm_share_its_start(sel
         third.realize()
 
 
-@pytest.mark.parametrize("name,args", [("realm_terminal", {"command": "printf private"}), ("realm_computer", {"action": "capture"})])
+@pytest.mark.parametrize("name,args", [("realm_terminal", {"command": "printf private"}), ("realm_computer", {"action": "click", "x": 0, "y": 0})])
 @pytest.mark.parametrize("decision", ["declined", "stop", "handback"])
 def test_registered_private_operation_cannot_outlive_consent(selected_service, monkeypatch, name, args, decision):
     from types import SimpleNamespace
-    from tools import approval_prompt
+    from tools import approval
     service, owner, starts, record, persist, authority = selected_service
     handlers = {}
     ctx = SimpleNamespace(**{key: (lambda *a, **kw: None) for key in (
@@ -146,7 +146,8 @@ def test_registered_private_operation_cannot_outlive_consent(selected_service, m
             persist()
             assert authority.acquire(record["id"], record["generation"], "human")
             authority.release(record["id"], "human")
-        return "decline" if decision == "declined" else "accept"
-    monkeypatch.setattr(approval_prompt, "request_elicitation_consent", consent)
+        return {"approved": decision != "declined"}
+    monkeypatch.setattr(approval, "request_tool_approval" if name == "realm_computer" else "check_all_command_guards", consent)
+    monkeypatch.setattr(approval, "is_approval_bypass_active_for_session", lambda sid: False)
     assert json.loads(handlers[name](args, session_id=owner, task_id="task"))["error"]
     assert asked == [True] and not starts

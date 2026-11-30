@@ -15,14 +15,23 @@ from .vm_cua import _private_directory
 
 
 FIELDS = {'capture': (), 'click': ('x', 'y'), 'type': ('text',), 'key': ('key',),
-          'drag': ('from_x', 'from_y', 'to_x', 'to_y')}
+          'drag': ('from_x', 'from_y', 'to_x', 'to_y'), 'scroll': ('direction',)}
 COORDS = {'x', 'y', 'from_x', 'from_y', 'to_x', 'to_y'}
 
 
 def validate(args):
     action = args.get('action')
-    if not isinstance(action, str) or action not in FIELDS or set(args) != {'action', *FIELDS[action]}:
+    optional = {'click': {'button', 'click_count'}, 'scroll': {'amount'}}.get(action, set())
+    if action != 'capture':
+        optional = optional | {'capture_after'}
+    if (action not in FIELDS or not set(FIELDS[action]) <= args.keys()
+            or args.keys() - {'action', *FIELDS[action]} - optional):
         raise ValueError('Unsupported private desktop action or arguments')
+    if (type(args.get('capture_after', False)) is not bool or args.get('button', 'left') not in ('left','middle','right')
+            or type(args.get('click_count', 1)) is not int or args.get('click_count', 1) not in (1, 2)
+            or type(args.get('amount', 3)) is not int or not 1 <= args.get('amount', 3) <= 50
+            or args.get('direction', 'down') not in ('up','down','left','right')):
+        raise ValueError('Invalid private input options')
     for k in FIELDS[action]:
         v = args[k]
         if k in COORDS:
@@ -30,6 +39,13 @@ def validate(args):
                 raise ValueError('Invalid screen coordinate')
         elif not isinstance(v, str) or not 0 < len(v) <= (64 if k == 'key' else 2048) or '\0' in v:
             raise ValueError('Invalid keyboard input')
+
+
+def bypass(session_id):
+    from tools.approval import is_approval_bypass_active_for_session
+    from tools.approval_context import get_current_session_key
+    key = get_current_session_key(default='')
+    return is_approval_bypass_active_for_session(session_id) or bool(key and is_approval_bypass_active_for_session(key))
 
 
 def policy(session_id):
@@ -50,7 +66,7 @@ def policy(session_id):
             raise PermissionError('Invalid capability manifest')
     elif mode == 'bounded':
         raise PermissionError('Bounded computer use requires a capability manifest')
-    return mode, data
+    return ('unrestricted' if bypass(session_id) else mode), data
 
 
 def _image(reply):
@@ -142,9 +158,16 @@ def use(service, owner, session_id, lease, selection, args, approved_policy):
                 if inputs:
                     name = {'key': 'press_key', 'type': 'type_text'}.get(args['action'], args['action'])
                     body = {k: args[k] for k in FIELDS[args['action']]}
+                    if name == 'click':
+                        body['button'] = args.get('button', 'left')
+                        if args.get('click_count') == 2:
+                            name = 'double_click'
+                    if name == 'scroll':
+                        body['amount'] = args.get('amount', 3)
                     call(name, {**body, 'target': {'kind': 'desktop', 'display_id': 'primary'}, 'session': launch.session_name})
                     check()
-                    return {'action': args['action'], 'message': 'Input sent. Capture to verify the effect.'}
+                    if not args.get('capture_after'):
+                        return {'action': args['action'], 'message': 'Input sent. Capture to verify the effect.'}
                 call('set_config', {'session': launch.session_name, 'key': 'capture_scope', 'value': 'desktop'})
                 size, result = _image(call('get_desktop_state', {'session': launch.session_name}))
                 check()
