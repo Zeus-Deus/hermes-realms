@@ -33,6 +33,7 @@ class PrivateLaunch:
 class Lease:
     context: PrivateLaunch
     revoked: bool = False
+    frame: tuple | None = None
 
     def check(self):
         if self.revoked or not self.context.validate():
@@ -78,7 +79,7 @@ def _access_epoch(service, owner, realm_id):
 
 
 def _regular_context(service, owner, record, purpose):
-    from .integration import HOST_ENV_KEYS, SetupError, setup_status
+    from .integration import SetupError, setup_status
     env = service.manager.env(record["id"])
     prefix = (sys.executable, str(Path(__file__).with_name("launch.py")), str(service.home), record["id"], "--")
     launch = None
@@ -100,9 +101,8 @@ def _regular_context(service, owner, record, purpose):
 
 
 def _vm_context(service, owner, record, purpose):
-    from .integration import HOST_ENV_KEYS
     launch = None
-    values = {"validate": lambda: service._vm_valid(record, owner)}
+    prefix = ()
     if purpose == "cua":
         from .vm_cua import create_vm_driver_launcher, vm_desktop_attestor
         launch = DriverLaunch(
@@ -112,8 +112,8 @@ def _vm_context(service, owner, record, purpose):
             desktop_attestor=vm_desktop_attestor(service.vm, record["id"]),
         )
     else:
-        values.update(command_prefix=service.vm.command_prefix(record["id"]))
-    return PrivateLaunch(computer_use=launch, **values)
+        prefix = service.vm.command_prefix(record["id"])
+    return PrivateLaunch(command_prefix=prefix, computer_use=launch, validate=lambda: service._vm_valid(record, owner))
 
 
 _BUILDERS = {"realm": _regular_context, "omarchy-vm": _vm_context}

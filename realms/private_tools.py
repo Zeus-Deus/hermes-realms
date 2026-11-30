@@ -6,6 +6,7 @@ import subprocess
 import time
 
 from .target_contexts import select_for
+from . import private_computer
 
 
 def _schema(name, description, properties, required):
@@ -16,7 +17,10 @@ def _schema(name, description, properties, required):
 
 SCHEMAS = {
     'realm_terminal': _schema('realm_terminal', 'Run a one-off foreground command on the selected private desktop after confirmation. No host fallback, PTY or background jobs.', {'command': {'type': 'string'}}, ['command']),
-    'realm_computer': _schema('realm_computer', 'Capture the selected private desktop. Returns the private screenshot path. Does not operate on the physical desktop.', {'action': {'type': 'string', 'enum': ['capture']}}, ['action']),
+    'realm_computer': _schema('realm_computer', 'Capture the selected private desktop, then click, drag, type or press a key. A fresh capture is required before each input. No host fallback.', {
+        'action': {'type': 'string', 'enum': list(private_computer.FIELDS)},
+        **{key: {'type': 'integer'} for key in sorted(private_computer.COORDS)},
+        'text': {'type': 'string'}, 'key': {'type': 'string'}}, ['action']),
 }
 
 
@@ -43,6 +47,7 @@ def _foreground(context, command, check):
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              start_new_session=True)
     output = bytearray()
+    assert child.stdout is not None
     truncated = False
     try:
         end = time.monotonic() + 40
@@ -79,14 +84,16 @@ def execute(service, name, args, *, session_id, task_id=None):
         if not isinstance(command, str) or not command.strip() or len(command) > 12000 or '\0' in command:
             raise ValueError('Expected a nonempty foreground shell command (maximum 12000 characters)')
         purpose = 'terminal'
-    elif name == 'realm_computer' and args == {'action': 'capture'}:
-        purpose, command = 'capture', None
+    elif name == 'realm_computer':
+        private_computer.validate(args)
+        purpose, command = 'cua', None
     else:
         raise ValueError('Unsupported private operation or arguments; no host fallback')
     if not session_id:
         raise PermissionError('A proven conversation is required')
     owner = service.owners.resolve(session_id=session_id, task_id=task_id)
     selection = select_for(service, purpose, command=command, session_id=session_id, task_id=task_id)
+    policy = private_computer.policy(session_id) if purpose == 'cua' else None
     _consent(session_id, owner, service.kind(owner), args)
     with service._lock:
         selection.check()
@@ -95,8 +102,8 @@ def execute(service, name, args, *, session_id, task_id=None):
             selection.check()
             lease.check()
         check()
-        if purpose == 'capture':
-            result = service._command_shot(owner, [], {})
-            check()
-            return result
-        return _foreground(lease.context, command, check)
+        if purpose == 'cua':
+            return private_computer.use(service, owner, session_id, lease, selection, args, policy)
+        from .viewer_state import ControlAuthority
+        with ControlAuthority.agent_dispatch(service.home / 'realms/viewer'):
+            return _foreground(lease.context, command, check)

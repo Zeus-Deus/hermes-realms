@@ -75,6 +75,15 @@ class ControlAuthority:
                 db.close()
 
     @classmethod
+    @contextlib.contextmanager
+    def agent_dispatch(cls, directory):
+        """Serialize the last control check and one bounded private operation with takeover."""
+        from .selection_store import store_lock
+        directory = Path(directory)
+        with _store_locks[str(directory.absolute())], store_lock(directory / 'authority.sqlite', shared=True):
+            yield
+
+    @classmethod
     def read_agent_epoch(cls, directory, realm):
         """Observe control without constructing a viewer or upgrading its store.
 

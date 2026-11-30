@@ -1,0 +1,53 @@
+"""Use an inert Unix-socket driver process, never the test host's display."""
+import json
+from pathlib import Path
+
+import pytest
+from realms_test_paths import runtime
+from test_realms_target_selection import selected_service  # noqa: F401
+
+
+def test_capture_binds_one_input_to_same_epoch(selected_service, monkeypatch, tmp_path):
+    from tools import approval_prompt
+    service, owner, starts, record, persist, authority = selected_service
+    contexts, tools = runtime('target_contexts'), runtime('private_tools')
+    directory = tmp_path / 'gui'
+    directory.mkdir(mode=0o700)
+    driver = directory / 'private-driver'
+    driver.write_text('''#!/usr/bin/python3
+import base64,json,socket,sys,time
+from pathlib import Path
+args=sys.argv[1:]; verb=args[0]; endpoint=args[args.index('--socket')+1]
+if verb=='serve':
+ assert '--embedded' in args and args[args.index('--permission-mode')+1]=='standard'
+ sock=socket.socket(socket.AF_UNIX); sock.bind(endpoint); sock.listen(); time.sleep(40)
+elif verb=='status':
+ if not Path(endpoint).is_socket(): sys.exit(1)
+ print('{}')
+elif verb=='call':
+ assert Path(endpoint).is_socket(); name=args[1]; body=json.loads(args[2]); result={}
+ if name=='get_desktop_state': result={'screenshot_png_b64':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4CEAAAAASUVORK5CYII='}
+ elif name=='click':
+  assert body['target']=={'kind':'desktop','display_id':'primary'}
+  Path(__file__).with_name('effect').write_text(str(body['x']))
+ print(json.dumps(result))
+''')
+    driver.chmod(0o700)
+    launch = contexts.DriverLaunch(str(driver), str(directory), record['id'], True)
+    monkeypatch.setitem(contexts._BUILDERS, 'realm', lambda *a: contexts.PrivateLaunch(computer_use=launch))
+    monkeypatch.setattr(approval_prompt, 'request_elicitation_consent', lambda *a, **kw: 'accept')
+    def call(action, **kw):
+        return tools.execute(service, 'realm_computer', {'action':action, **kw}, session_id='parent')
+    with pytest.raises(PermissionError, match='capture'):
+        call('click', x=0, y=0)
+    assert not (directory/'effect').exists()
+    assert call('capture')['_multimodal']
+    assert authority.acquire(record['id'], record['generation'], 'human')
+    authority.release(record['id'], 'human')
+    with pytest.raises((PermissionError, RuntimeError)):
+        call('click', x=0, y=0)
+    assert not (directory/'effect').exists()
+    call('capture'); call('click', x=0, y=0)
+    assert (directory/'effect').read_text() == '0'
+    with pytest.raises(PermissionError, match='capture'):
+        call('click', x=0, y=0)

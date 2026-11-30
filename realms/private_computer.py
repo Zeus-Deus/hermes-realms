@@ -1,0 +1,168 @@
+"""One driver per request. No default socket, machine-wide daemon or input retry."""
+import base64
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import struct
+import subprocess
+import tempfile
+import time
+
+from .vm_cua import _private_directory
+
+
+FIELDS = {'capture': (), 'click': ('x', 'y'), 'type': ('text',), 'key': ('key',),
+          'drag': ('from_x', 'from_y', 'to_x', 'to_y')}
+COORDS = {'x', 'y', 'from_x', 'from_y', 'to_x', 'to_y'}
+
+
+def validate(args):
+    action = args.get('action')
+    if not isinstance(action, str) or action not in FIELDS or set(args) != {'action', *FIELDS[action]}:
+        raise ValueError('Unsupported private desktop action or arguments')
+    for k in FIELDS[action]:
+        v = args[k]
+        if k in COORDS:
+            if type(v) is not int or not 0 <= v < 8192:
+                raise ValueError('Invalid screen coordinate')
+        elif not isinstance(v, str) or not 0 < len(v) <= (64 if k == 'key' else 2048) or '\0' in v:
+            raise ValueError('Invalid keyboard input')
+
+
+def policy(session_id):
+    from hermes_cli.config import load_config_readonly
+    from tools.approval import is_approval_bypass_active_for_session
+    from tools.approval_context import get_current_session_key
+    cfg = load_config_readonly().get('computer_use', {})
+    mode = cfg.get('permission_mode', 'standard')
+    if mode not in ('standard', 'bounded'):
+        raise PermissionError('Unsupported computer use policy')
+    if any(is_approval_bypass_active_for_session(k) for k in (session_id, get_current_session_key(default='')) if k):
+        mode = 'unrestricted'
+    manifest = cfg.get('capability_manifest')
+    data = None
+    if manifest:
+        path = Path(manifest).expanduser()
+        if not path.is_absolute() or not path.is_file():
+            raise PermissionError('A readable absolute capability manifest is required')
+        with path.open('rb') as stream:
+            data = stream.read(1024 * 1024 + 1)
+        if not data or len(data) > 1024 * 1024:
+            raise PermissionError('Invalid capability manifest')
+    elif mode == 'bounded':
+        raise PermissionError('Bounded computer use requires a capability manifest')
+    return mode, data
+
+
+def _image(reply):
+    b64 = reply.get('screenshot_png_b64')
+    if not isinstance(b64, str) or len(b64) > 24 * 1024 * 1024:
+        raise ValueError('Driver did not return bounded inline pixels')
+    data = base64.b64decode(b64, validate=True)
+    if data[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR':
+        raise ValueError('Not a private PNG screenshot')
+    width, height = struct.unpack('>II', data[16:24])
+    if not 0 < width <= 8192 or not 0 < height <= 8192:
+        raise ValueError('Invalid capture size')
+    text = f'Private desktop: {width}x{height}. Coordinates are relative to this image.'
+    return (width, height), {'_multimodal': True, 'text_summary': text, 'content': [
+        {'type': 'text', 'text': text}, {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + b64}}]}
+
+
+def use(service, owner, session_id, lease, selection, args, approved_policy):
+    from .viewer_state import ControlAuthority
+    launch = lease.context.computer_use
+    if not launch:
+        raise PermissionError('No private computer-use launcher')
+    runtime = _private_directory(launch.runtime_dir)
+    binary = Path(launch.driver_command)
+    if binary.parent != runtime or binary.resolve(strict=True) != binary:
+        raise PermissionError('Driver launcher is not in the private runtime')
+    endpoint = runtime / ('hc-' + secrets.token_hex(6) + '.sock')
+    env = {**lease.context.env_set, 'PATH': '/usr/bin:/bin', 'CUA_DRIVER_RS_TELEMETRY_ENABLED': '0'}
+    mode, data = approved_policy
+    epoch = ControlAuthority.read_agent_epoch(service.home / 'realms/viewer', launch.session_name)
+    inputs = args['action'] != 'capture'
+    def check():
+        lease.check(); selection.check()
+        if policy(session_id) != approved_policy:
+            raise PermissionError('Computer-use policy changed; approve a fresh request')
+    check()
+    desktop = launch.desktop_attestor() if launch.desktop_attestor else (env.get('DISPLAY'), env.get('WAYLAND_DISPLAY'))
+    previous = lease.frame
+    lease.frame = None  # any failed or ambiguous request disarms input
+    binding = (epoch, desktop, session_id, approved_policy)
+    if inputs:
+        if previous is None or previous[0] != binding:
+            raise PermissionError('A fresh private capture is required before input')
+        width, height = previous[1]
+        if any(args[k] >= (width if k.endswith('x') else height) for k in COORDS & args.keys()):
+            raise ValueError('Coordinate is outside the captured screen')
+    common = ['--socket', str(endpoint)]
+    flags = ['--embedded', *common, '--permission-mode', mode]
+    if mode == 'unrestricted':
+        flags.append('--dangerously-bypass-approvals')
+    if launch.no_overlay:
+        flags.append('--no-overlay')
+    elif launch.theme:
+        flags.extend(['--cursor-theme', launch.theme])
+    # The driver is never permitted to look for a system service. Its outer
+    # deadline also bounds orphan lifetime if the backend exits ungracefully.
+    with ExitStack() as stack:
+        if data is not None:
+            with tempfile.NamedTemporaryFile(dir=runtime, prefix='hc-manifest-', suffix='.json', delete=False) as manifest:
+                stack.callback(Path(manifest.name).unlink, missing_ok=True)
+                manifest.write(data)
+            flags += ['--capability-manifest', manifest.name, '--approve-capability-manifest']
+        server = subprocess.Popen(['/usr/bin/timeout', '-k', '3', '45', str(binary), 'serve', *flags],
+                                  env=env, cwd=runtime, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            until = time.monotonic() + 12
+            while server.poll() is None and time.monotonic() < until:
+                status = subprocess.run([str(binary), 'status', *common], env=env, cwd=runtime,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+                if status.returncode == 0:
+                    break
+                time.sleep(.1)
+            else:
+                raise RuntimeError('Private driver did not become ready')
+            def call(name, body):
+                check()
+                if server.poll() is not None:
+                    raise RuntimeError('Private driver stopped')
+                result = subprocess.run([str(binary), 'call', name, json.dumps(body), *common],
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                        cwd=runtime, env=env, timeout=15, check=True)
+                reply = json.loads(result.stdout)
+                if not isinstance(reply, dict) or reply.get('error') or reply.get('isError') or reply.get('is_error'):
+                    raise RuntimeError('Private driver refused; do not replay input')
+                return reply
+            with ControlAuthority.agent_dispatch(service.home / 'realms/viewer'):
+                check()
+                if launch.desktop_attestor and launch.desktop_attestor() != desktop:
+                    raise PermissionError('Guest desktop changed')
+                if inputs:
+                    name = {'key': 'press_key', 'type': 'type_text'}.get(args['action'], args['action'])
+                    body = {k: args[k] for k in FIELDS[args['action']]}
+                    call(name, {**body, 'target': {'kind': 'desktop', 'display_id': 'primary'}, 'session': launch.session_name})
+                    check()
+                    return {'action': args['action'], 'message': 'Input sent. Capture to verify the effect.'}
+                call('set_config', {'session': launch.session_name, 'key': 'capture_scope', 'value': 'desktop'})
+                size, result = _image(call('get_desktop_state', {'session': launch.session_name}))
+                check()
+                lease.frame = binding, size
+                return result
+        finally:
+            if server.poll() is None:
+                server.terminate()
+                try:
+                    server.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    os.killpg(server.pid, signal.SIGKILL)
+                    server.wait()
+            if endpoint.is_socket():
+                endpoint.unlink(missing_ok=True)
