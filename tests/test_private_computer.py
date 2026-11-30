@@ -41,7 +41,16 @@ elif verb=='call':
     with pytest.raises(PermissionError, match='capture'):
         call('click', x=0, y=0)
     assert not (directory/'effect').exists()
-    assert call('capture')['_multimodal']
+    # A JSON string containing a data URL is not an image tool result.
+    from hermes_cli.plugins import discover_plugins
+    from model_tools import handle_function_call
+    from realms_test_paths import install_user_plugin
+    install_user_plugin(service.home)
+    (service.home / 'config.yaml').write_text('plugins: {enabled: [hermes-realms]}')
+    discover_plugins(force=True)
+    image = handle_function_call('realm_computer', {'action': 'capture'}, session_id='parent')
+    assert isinstance(image, dict) and image['_multimodal'] is True
+    assert image['content'][1]['image_url']['url'].startswith('data:image/png;base64,')
     assert authority.acquire(record['id'], record['generation'], 'human')
     authority.release(record['id'], 'human')
     with pytest.raises((PermissionError, RuntimeError)):

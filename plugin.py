@@ -184,7 +184,9 @@ def register(ctx):
             try:
                 if not active or Path(get_hermes_home()).resolve() != service.home:
                     raise PermissionError("Realm profile unavailable")
-                return json.dumps(private.execute(service, name, args, session_id=session_id, task_id=task_id))
+                result = private.execute(service, name, args, session_id=session_id, task_id=task_id)
+                # A JSON string would deliver the PNG as text, not as pixels.
+                return result if result.get('_multimodal') is True else json.dumps(result)
             except Exception as exc:
                 return json.dumps({"error": str(exc) or "Private operation failed. No host fallback."})
         return handle
