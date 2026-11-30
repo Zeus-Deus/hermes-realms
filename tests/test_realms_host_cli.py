@@ -84,7 +84,7 @@ Path('realms.py').write_text("from pathlib import Path\nPath('canary').touch()")
 def cli(*args):
     return subprocess.run([sys.executable, '-m', 'hermes_cli.main', 'realms', *args],
                           capture_output=True, text=True, timeout=40)
-lifecycle = runpy.run_path(str(PLUGIN_ROOT / 'realms/_binding.py'))['load_runtime']('lifecycle')
+lifecycle = runpy.run_path(str(Path(sys.argv[2]) / 'realms/_binding.py'))['load_runtime']('lifecycle')
 record = None
 try:
     started = cli('start', 'native-cli-exec')
@@ -118,7 +118,7 @@ print('native CLI: stdout/stderr, exit 0/7, runtime/process/unit/registry cleanu
     env = {key: os.environ[key] for key in ("PATH", "LANG", "TZ") if key in os.environ}
     env.update(HOME=str(tmp_path), HERMES_HOME=str(tmp_path / "profile"), PYTHONPATH=str(ROOT))
     install_user_plugin(tmp_path / "profile")
-    result = subprocess.run([sys.executable, "-c", code, str(ROOT)], cwd=tmp_path,
+    result = subprocess.run([sys.executable, "-c", code, str(ROOT), str(PLUGIN_ROOT)], cwd=tmp_path,
                             env=env, capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
     print(result.stdout.strip())

@@ -13,7 +13,7 @@ Requires official Hermes Agent **0.23.5 or later**. No host patch or custom Desk
 
 ## Using it
 
-Prepare the owning profile once, then ask the agent to test in a Realm. `realm_terminal` runs one confirmed foreground command. `realm_computer` captures the private screen and delivers one confirmed input after a fresh capture. Stock `terminal` stays on its original backend; stock `computer_use` is not a Realm tool.
+Prepare the owning profile once. The agent can choose a private desktop for GUI tests without being told to do so. `realm_terminal` follows normal command approvals and supports background jobs with private log, poll and kill handles. `realm_computer` can capture after input in the same call. Subagents can share the parent’s Realm or request a separate one. Ordinary terminal and file tools stay on their original backend.
 
 Manual controls, if you want them:
 

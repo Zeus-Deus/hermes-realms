@@ -20,7 +20,7 @@ def get_integration(home):
 
 SCHEMA = {
     "name": "realm",
-    "description": "Manage this conversation's optional private test desktop. Ordinary terminal, files, cwd and host authentication stay unchanged; there is nothing to exit after testing. Use on to select realm (labwc) or omarchy-vm (real Omarchy/Hyprland testing). Off disables agent target use without stopping the viewed desktop; it is not needed for host work. Status diagnoses independently of the GUI driver. Repair resets only this target's CUA connection; verify a fresh capture without replaying uncertain input or replacing the desktop. Watch is a manual action, not a model tool. Preserve work before stop or kind changes. Push/pull copy selected VM files. Never fall back to physical-desktop input or bypass human control. Load skill hermes-realms:realms; existing approvals apply.",
+    "description": "Choose a private desktop when testing a GUI without disturbing the user; use neither kind for ordinary coding. Ordinary terminal, files, cwd and host authentication stay unchanged; there is nothing to exit after testing. Use on to select realm (labwc) or omarchy-vm (real Omarchy/Hyprland testing). Off disables agent target use without stopping the viewed desktop; it is not needed for host work. Status diagnoses independently of the GUI driver. Repair resets only this target's CUA connection; verify a fresh capture without replaying uncertain input or replacing the desktop. Watch is a manual action, not a model tool. Preserve work before stop or kind changes. Push/pull copy selected VM files. Never fall back to physical-desktop input or bypass human control. Load skill hermes-realms:realms; existing approvals apply.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -224,7 +224,7 @@ def register(ctx):
             footer = _load_runtime('footer').FooterItem(service)
             register_footer('realm', snapshot=footer.snapshot, on_action=footer.on_action)
         ctx.register_skill("realms", Path(__file__).resolve().parent / "skills/realms/SKILL.md",
-                           description="Use a private desktop without changing ordinary tools.")
+                           description="Use a private labwc desktop for app testing or an Omarchy VM for Hyprland and system tests.")
         active = True
     except Exception:
         logging.getLogger(__name__).exception("Realms activation incomplete; execution paused")

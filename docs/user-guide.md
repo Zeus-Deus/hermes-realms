@@ -7,7 +7,7 @@ Realms provides optional private test desktops. The agent keeps its normal termi
 
 ## Use the private desktop
 
-[Prepare the owning profile](setup.md), then use `/realm on realm` or `/realm on omarchy`. Ordinary work stays on its original backend. Use `realm_terminal` for a confirmed private command, `realm_computer` for a fresh capture then one input. Transfer VM files explicitly with `/realm push` and `/realm pull`; a regular Realm already shares the host filesystem. Save changes before stopping or switching kind.
+[Prepare the owning profile](setup.md), then use `/realm on realm` or `/realm on omarchy`. Ordinary work stays on its original backend. Use `realm_terminal` for private commands under normal approvals, `realm_computer` for private screen input with `capture_after`. Transfer VM files explicitly with `/realm push` and `/realm pull`; a regular Realm already shares the host filesystem. Save changes before stopping or switching kind.
 
 The focused Desktop composer shows status and controls. Watch opens a local, view-only browser link; a human can take over and hand back. A remote connection must use the viewer on the owning host. Use `/realm status --json` for diagnostics, `/realm repair` for the selected driver connection and `/realm off` to revoke agent use without stopping the desktop.
 
