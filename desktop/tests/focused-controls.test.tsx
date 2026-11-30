@@ -60,6 +60,8 @@ it('renders controls only in the focused bound composer and changes owner withou
 it('opens the selected live viewer only on an explicit click and never caches or displays its ticket', async () => {
   const { view, open, client } = mount(arg => arg === 'watch' ? {url:ticket} : status)
   const watch = await view.findByRole('button', {name:'Watch in browser'})
+  expect(view.queryByRole('button', {name:'Use Realm'})).toBeNull()
+  expect(view.queryByRole('button', {name:'Use Omarchy VM'})).toBeNull()
   expect(open).not.toHaveBeenCalled(); fireEvent.click(watch)
   await waitFor(() => expect(open).toHaveBeenCalledWith(ticket))
   expect(JSON.stringify(client.getQueryCache().getAll().map(q=>q.state))).not.toContain('#ticket')
@@ -137,7 +139,7 @@ it.each([
   ['Use Realm', 'on realm --json'], ['Use Omarchy VM', 'on omarchy --json'],
   ['Disable', 'off --json'], ['Stop', 'stop --json']
 ])('routes %s to the displayed conversation and rereads its status', async (label, arg) => {
-  const {view, rpc} = mount()
+  const {view, rpc} = mount(() => label.startsWith('Use') ? {...status, realms: []} : status)
   fireEvent.click(await view.findByRole('button', {name: label}))
   await waitFor(() => expect(rpc.mock.calls.map(c => c[2]?.arg)).toEqual(['status --json', arg, 'status --json']))
   expect(rpc).toHaveBeenCalledWith(route, 'command.dispatch', {session_id:'first', name:'realm', arg})

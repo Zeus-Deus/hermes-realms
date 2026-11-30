@@ -86,7 +86,7 @@ function Controls({ ctx, session, owner }) {
     queryKey: ["hermes-realms", owner.connectionId, owner.profile, session.storedSessionId, session.sessionId],
     queryFn: ({ signal }) => readStatus(host, session, owner, signal),
     retry: false,
-    refetchInterval: 1e4
+    refetchInterval: 5e3
   });
   if (result.isError) return jsx2("span", { children: "Realm status unavailable · check /realm status in this chat." });
   if (!result.data) return null;
@@ -128,8 +128,8 @@ function Controls({ ctx, session, owner }) {
   return jsxs2("div", { role: "group", "aria-label": "Private desktop", className: "flex flex-wrap items-center gap-1 text-xs", children: [
     jsx2("span", { children: held ? "Realm: review required · /realm review" : summary(data, live || rows[0]) }),
     !held && needsSetup && jsx2("span", { children: `Setup needed on the owning backend: ${vmSetup ? "hermes realms vm doctor" : "hermes realms doctor"}` }),
-    !held && button("Use Realm", "on realm --json"),
-    !held && button("Use Omarchy VM", "on omarchy --json"),
+    !held && (!live || data.mode === "host") && button("Use Realm", "on realm --json"),
+    !held && (!live || data.mode === "host") && button("Use Omarchy VM", "on omarchy --json"),
     live && localViewer(route) && button("Watch in browser", "watch"),
     !held && live && button("Stop", "stop --json"),
     !held && data.mode === "realm" && button("Disable", "off --json"),
