@@ -15,6 +15,9 @@ def test_guard_and_private_tool_lifetime(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(home))
     config = home / "config.yaml"
     config.write_text("plugins:\n  enabled: [hermes-realms]\n")
+    # A shallow fork release reports its own Git tag, not the upstream base.
+    from hermes_cli import plugins_manifest
+    monkeypatch.setattr(plugins_manifest, 'running_hermes_version', lambda: '0.0.1')
     discover_plugins(force=True)
     from hermes_cli.plugins_discovery import collect_directory_manifests
     manifest, = (m for m in collect_directory_manifests() if m.name == 'hermes-realms')
