@@ -53,6 +53,9 @@ def compute_identity(record):
 
 def release_targets(service, owner, *, purpose=None):
     """Revoke only this plugin's target leases, not the caller's execution."""
+    if purpose in (None, 'terminal'):
+        from .private_jobs import revoke
+        revoke(service, owner)
     for key, value in list(service._target_contexts.items()):
         if key[0] == owner and (purpose is None or key[2] == purpose):
             service._target_contexts.pop(key)

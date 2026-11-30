@@ -33,7 +33,7 @@ def test_private_foreground_command(selected_service, monkeypatch, decision):
 
 def test_private_tool_does_not_accept_target_or_identity_arguments(selected_service):
     service, _, starts, *_ = selected_service
-    for name, args in [('realm_terminal', {'command': 'true', 'background': True}),
+    for name, args in [('realm_terminal', {'command': 'true', 'target': 'other'}),
                        ('realm_computer', {'action': 'capture', 'session_id': 'other'})]:
         with pytest.raises(ValueError):
             runtime('private_tools').execute(service, name, args, session_id='parent')

@@ -1,12 +1,8 @@
-"""Explicit, foreground-only operations. Never dispatch a stock device tool."""
+"""Explicit private operations. Never dispatch a stock device tool."""
 import json
-import os
-import selectors
-import subprocess
-import time
 
 from .target_contexts import select_for
-from . import private_computer
+from . import private_computer, private_jobs
 
 
 def _schema(name, description, properties, required):
@@ -16,7 +12,7 @@ def _schema(name, description, properties, required):
 
 
 SCHEMAS = {
-    'realm_terminal': _schema('realm_terminal', 'Run a one-off foreground command on the selected private desktop after confirmation. No host fallback, PTY or background jobs.', {'command': {'type': 'string'}}, ['command']),
+    'realm_terminal': _schema('realm_terminal', 'Run a command on the selected private desktop. For regular Realms use background=true, then poll/log/kill with the returned job_id. No PTY, command input or host fallback.', private_jobs.PROPERTIES, []),
     'realm_computer': _schema('realm_computer', 'Capture the selected private desktop, then click, drag, type or press a key. A fresh capture is required before each input. No host fallback.', {
         'action': {'type': 'string', 'enum': list(private_computer.FIELDS)},
         **{key: {'type': 'integer'} for key in sorted(private_computer.COORDS)},
@@ -45,52 +41,9 @@ def _consent(session_id, owner, kind, args):
         reset_current_session_key(token)
 
 
-def _foreground(context, command, check):
-    if not context.command_prefix:
-        raise PermissionError('Private launcher unavailable')
-    # The timeout runs inside the target, not just around the local SSH proxy.
-    argv = [*context.command_prefix, '/usr/bin/timeout', '-k', '2', '30', '/bin/sh', '-c', command]
-    check()
-    child = subprocess.Popen(argv, cwd=context.backend_cwd or '/', env=dict(context.env_set),
-                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             start_new_session=True)
-    output = bytearray()
-    assert child.stdout is not None
-    truncated = False
-    try:
-        end = time.monotonic() + 40
-        with selectors.DefaultSelector() as selector:
-            selector.register(child.stdout, selectors.EVENT_READ)
-            while time.monotonic() < end:
-                if not selector.select(min(0.5, max(0, end - time.monotonic()))):
-                    continue
-                data = os.read(child.stdout.fileno(), 65536)
-                if not data:
-                    break
-                room = 65536 - len(output)
-                truncated |= len(data) > room
-                output.extend(data[:room])
-            else:
-                raise TimeoutError('Private command timed out; do not retry automatically')
-        code = child.wait(timeout=max(0, end - time.monotonic()))
-        check()
-        return {'exit_code': code, 'output': output.decode(errors='replace'), 'truncated': truncated}
-    finally:
-        child.stdout.close()
-        if child.poll() is None:
-            child.terminate()
-            try:
-                child.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
-
-
 def execute(service, name, args, *, session_id, task_id=None):
-    if name == 'realm_terminal' and set(args) == {'command'}:
-        command = args['command']
-        if not isinstance(command, str) or not command.strip() or len(command) > 12000 or '\0' in command:
-            raise ValueError('Expected a nonempty foreground shell command (maximum 12000 characters)')
+    if name == 'realm_terminal':
+        command = private_jobs.validate(args)
         purpose = 'terminal'
     elif name == 'realm_computer':
         private_computer.validate(args)
@@ -106,20 +59,32 @@ def execute(service, name, args, *, session_id, task_id=None):
     def check_grant():
         if grant and service.owners.dispatch(**identity) != (owner, grant):
             raise PermissionError("Delegation changed; request a fresh private operation")
+    settings = kind = None
+    if purpose == 'terminal':
+        if command is None:
+            return private_jobs.operate(service, args, owner, session_id, lambda: service.owners.dispatch(**identity) == (owner, grant))
+        kind = service.kind(owner)
+        if args.get('background') and kind == 'omarchy-vm':
+            raise PermissionError('Background guest jobs are unavailable: SSH disconnect is not proof of guest termination')
+        settings = private_jobs.limits(service.home, args)
     selection = select_for(service, purpose, command=command, session_id=session_id, task_id=task_id)
     policy = private_computer.policy(session_id) if purpose == 'cua' else None
-    _consent(session_id, owner, service.kind(owner), args)
+    _consent(session_id, owner, service.kind(owner), {'command': command} if purpose == 'terminal' else args)
     # For a separate desktop, lock the parent before the child's target lock.
     # Stop/continuation and parent Disable must serialize with final dispatch.
     parent_guard = service.owners.activation_guard(grant[0]) if grant and grant[0] != owner else nullcontext()
     with service._lock, parent_guard:
         check_grant()
         selection.check()
+        if settings is not None and service.kind(owner) != kind:
+            raise PermissionError('Private terminal selection changed')
         lease = selection.realize(before_start=check_grant) if grant else selection.realize()
         def check():
             check_grant()
             selection.check()
             lease.check()
+            if settings is not None and private_jobs.limits(service.home, args) != settings:
+                raise PermissionError('Private terminal limits changed; request a fresh operation')
         check()
         with service.owners.activation_guard(owner):
             check()
@@ -130,6 +95,9 @@ def execute(service, name, args, *, session_id, task_id=None):
                     lease.frame = None
                     lease.frame_grant = grant
                 return private_computer.use(service, owner, session_id, lease, selection, args, policy)
-            from .viewer_state import ControlAuthority
-            with ControlAuthority.agent_dispatch(service.home / 'realms/viewer'):
-                return _foreground(lease.context, command, check)
+            # The helper is inert until finish_launch checks the same selection
+            # again and sends GO. No authority lock spans command completion.
+            assert settings is not None
+            job = private_jobs.prepare(service, lease, args, settings, owner, session_id, check,
+                                       grant[0] if grant else owner)
+    return private_jobs.finish_launch(service, job)
