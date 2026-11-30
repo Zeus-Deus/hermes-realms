@@ -3,31 +3,75 @@
 // composer.js
 import { Button, COMPOSER_AREAS, host, useComposerSession, useQuery, useValue } from "@hermes/plugin-sdk";
 import { useEffect, useRef, useState } from "react";
-import { jsx, jsxs } from "react/jsx-runtime";
+import { jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
+
+// routing.js
 function current(api, session, owner) {
   const focused = api.state.focusedSessionOwner.get();
   return !!(session.sessionId && session.storedSessionId && owner?.profile && owner.connectionId && api.state.focusedSessionId.get() === session.sessionId && api.state.focusedStoredSessionId.get() === session.storedSessionId && focused?.profile === owner.profile && focused.connectionId === owner.connectionId);
 }
-async function dispatchOwned(api, session, owner, arg) {
+async function ownedRoute(api, session, owner, expected) {
   if (!current(api, session, owner)) throw new Error("Chat owner unavailable");
-  const matches = (await api.profileRoutes()).filter((route) => route.connectionId === owner.connectionId && route.profile === owner.profile && route.targetProfile);
-  if (matches.length !== 1 || !current(api, session, owner)) throw new Error("Chat route changed");
-  if (arg === "watch" && (matches[0].mode !== "local" || owner.connectionId !== "local")) throw new Error("Remote viewer unavailable");
-  const response = await api.requestProfile(matches[0], "command.dispatch", {
+  const matches = (await api.profileRoutes()).filter((route2) => route2.connectionId === owner.connectionId && route2.profile === owner.profile);
+  const route = matches[0];
+  if (!current(api, session, owner) || matches.length !== 1 || !route.targetProfile?.trim() || !["local", "remote"].includes(route.mode) || expected && (route.targetProfile !== expected.targetProfile || route.mode !== expected.mode)) {
+    throw new Error("Chat route changed");
+  }
+  return route;
+}
+var localViewer = (route) => route.mode === "local" && document.URL.startsWith("file:///");
+async function request(api, session, owner, arg, { expected, active = () => true } = {}) {
+  const route = await ownedRoute(api, session, owner, expected);
+  const allowed = () => active() && current(api, session, owner);
+  if (!allowed()) throw new Error("Chat owner changed");
+  if (arg === "watch" && !localViewer(route)) throw new Error("Remote viewer unavailable");
+  const response = await api.requestProfile(route, "command.dispatch", {
     session_id: session.sessionId,
     name: "realm",
     arg
   });
-  if (!current(api, session, owner) || response?.type !== "plugin") throw new Error("Chat owner changed");
+  if (!allowed() || response?.type !== "plugin") throw new Error("Chat owner changed");
   const value = JSON.parse(response.output);
-  if (!value || typeof value !== "object" || value.error) throw new Error("Realm request refused");
-  return value;
+  if (!value || typeof value !== "object" || Array.isArray(value) || value.error) throw new Error("Realm request refused");
+  return { value, route };
+}
+function readStatus(api, session, owner, signal) {
+  return request(api, session, owner, "status --json", { active: () => !signal.aborted });
+}
+async function dispatchOwned(api, session, owner, arg, options) {
+  return (await request(api, session, owner, arg, options)).value;
 }
 function checkedViewer(raw, id) {
   if (!/^[rv]-[0-9a-f]{24}$/.test(id) || typeof raw !== "string") throw new Error("Invalid viewer");
   const url = new URL(raw);
   if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port || url.username || url.password || url.search || url.pathname !== `/realms/${id}/view` || !/^#ticket=[A-Za-z0-9_-]{43}$/.test(url.hash) || url.href !== raw) throw new Error("Invalid viewer");
   return raw;
+}
+
+// profile-help.js
+import { jsx, jsxs } from "react/jsx-runtime";
+function ProfileHelp() {
+  const item = (label, command) => jsxs("li", { children: [label, ": ", jsx("code", { children: command })] });
+  return jsxs("section", { children: [
+    jsx("h2", { children: "Private desktop setup and storage" }),
+    jsx("p", { children: "Run these commands on the Linux backend that owns the conversation, with its Hermes profile selected. Nothing is installed by opening this page." }),
+    jsxs("ul", { children: [
+      item("Check the regular Realm", "hermes realms doctor"),
+      item("Install the pinned driver", "hermes realms install-driver"),
+      item("Check Omarchy VM prerequisites", "hermes realms vm doctor"),
+      item("Prepare the VM base image", "hermes realms vm install"),
+      item("Inspect VM storage and base image", "hermes realms vm settings")
+    ] }),
+    jsx("p", { children: "Use /realm status in the chat. Disable leaves a running desktop alone; Stop ends it and keeps the saved workspace. To delete a stopped workspace, use the owning profile’s interactive realms delete or realms vm delete command." })
+  ] });
+}
+
+// composer.js
+function summary(data, row) {
+  const name = data.kind === "omarchy-vm" ? "Omarchy VM" : "Realm";
+  if (data.mode === "host") return row?.state === "live" ? `${name} disabled · still running` : "Private desktop disabled";
+  if (!row) return `${name} selected · starts when needed`;
+  return `${name} · ${row.state}${row.controlled ? " · you have control" : ""}`;
 }
 function Controls({ ctx, session, owner }) {
   const mounted = useRef(false), busy = useRef(false);
@@ -39,33 +83,39 @@ function Controls({ ctx, session, owner }) {
     };
   }, []);
   const result = useQuery({
-    queryKey: ["realm", owner.connectionId, owner.profile, session.storedSessionId, session.sessionId],
-    queryFn: () => dispatchOwned(host, session, owner, "status --json"),
+    queryKey: ["hermes-realms", owner.connectionId, owner.profile, session.storedSessionId, session.sessionId],
+    queryFn: ({ signal }) => readStatus(host, session, owner, signal),
     retry: false,
     refetchInterval: 1e4
   });
-  const data = result.data;
-  const live = data?.realms?.find((row) => row.kind === data.kind && row.state === "live");
+  if (result.isError) return jsx2("span", { children: "Realm status unavailable · check /realm status in this chat." });
+  if (!result.data) return null;
+  const { value: data, route } = result.data;
+  const rows = Array.isArray(data.realms) ? data.realms.filter((row) => row?.kind === data.kind) : [];
+  const live = rows.find((row) => row.state === "live");
+  const active = () => mounted.current && current(host, session, owner);
   async function act(arg) {
-    if (busy.current || !mounted.current) return;
+    if (busy.current || !active()) return;
     busy.current = true;
     setPending(true);
     setError("");
     try {
-      const value = await dispatchOwned(host, session, owner, arg);
-      if (!mounted.current || !current(host, session, owner)) return;
+      const value = await dispatchOwned(host, session, owner, arg, { expected: route, active });
+      if (!active()) return;
       if (arg === "watch") {
-        if (!await ctx.os.openExternal(checkedViewer(value.url, live.id))) throw new Error();
+        const url = checkedViewer(value.url, live.id);
+        await ownedRoute(host, session, owner, route);
+        if (active() && !await ctx.os.openExternal(url)) throw new Error("Viewer unavailable");
       } else await result.refetch();
     } catch {
-      if (mounted.current) setError("Request unavailable. Check /realm status before retrying.");
+      if (active()) setError("Request unavailable. Check /realm status before retrying.");
     } finally {
       busy.current = false;
       if (mounted.current) setPending(false);
     }
   }
-  if (!data || result.isError) return null;
-  const button = (label, arg) => jsx(Button, {
+  const button = (label, arg) => jsx2(Button, {
+    type: "button",
     size: "micro",
     variant: "ghost",
     disabled: pending,
@@ -73,14 +123,17 @@ function Controls({ ctx, session, owner }) {
     children: label
   }, arg);
   const held = data.permission?.state !== "optional";
-  return jsxs("div", { role: "group", "aria-label": "Private desktop", children: [
-    jsx("span", { children: held ? "Realm: review required · /realm review" : `Realm: ${data.mode} · ${data.kind}${live ? " · live" : ""}` }),
+  const vmSetup = (data.requested_kind || data.kind) === "omarchy-vm";
+  const needsSetup = (vmSetup ? data.vm_setup : data.setup)?.ready === false;
+  return jsxs2("div", { role: "group", "aria-label": "Private desktop", className: "flex flex-wrap items-center gap-1 text-xs", children: [
+    jsx2("span", { children: held ? "Realm: review required · /realm review" : summary(data, live || rows[0]) }),
+    !held && needsSetup && jsx2("span", { children: `Setup needed on the owning backend: ${vmSetup ? "hermes realms vm doctor" : "hermes realms doctor"}` }),
     !held && button("Use Realm", "on realm --json"),
     !held && button("Use Omarchy VM", "on omarchy --json"),
-    live && owner.connectionId === "local" && button("Watch in browser", "watch"),
-    live && button("Stop", "stop --json"),
+    live && localViewer(route) && button("Watch in browser", "watch"),
+    !held && live && button("Stop", "stop --json"),
     !held && data.mode === "realm" && button("Disable", "off --json"),
-    error && jsx("span", { role: "alert", children: error })
+    error && jsx2("span", { role: "alert", children: error })
   ] });
 }
 var composer_default = {
@@ -92,10 +145,11 @@ var composer_default = {
     function Composer() {
       const session = useComposerSession(), owner = useValue(host.state.focusedSessionOwner);
       const stored = useValue(host.state.focusedStoredSessionId), live = useValue(host.state.focusedSessionId);
-      if (!owner || !live || !stored || session.sessionId !== live || session.storedSessionId !== stored) return null;
-      return jsx(Controls, { ctx, session, owner }, JSON.stringify([owner.connectionId, owner.profile, stored, live]));
+      if (!owner?.connectionId || !owner.profile || !live || !stored || session.sessionId !== live || session.storedSessionId !== stored) return null;
+      return jsx2(Controls, { ctx, session, owner }, JSON.stringify([owner.connectionId, owner.profile, stored, live]));
     }
     ctx.register({ id: "realm-controls", area: COMPOSER_AREAS.top, render: Composer });
+    ctx.registerSettingsPage({ id: "management", title: "Realms", render: ProfileHelp });
   }
 };
 export {

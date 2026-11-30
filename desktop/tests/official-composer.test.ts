@@ -14,7 +14,7 @@ const sdk = () => ({
 describe('official composer', () => {
   it('registers a render contribution on the published slot', () => {
     const register = vi.fn()
-    plugin.register({ register })
+    plugin.register({ register, registerSettingsPage: vi.fn() })
     expect(register).toHaveBeenCalledWith(expect.objectContaining({ area: COMPOSER_AREAS.top, render: expect.any(Function) }))
   })
   it('addresses the exact connection, profile and runtime chat', async () => {
