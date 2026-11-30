@@ -43,6 +43,11 @@ def _consent(session_id, owner, kind, args):
 
 def execute(service, name, args, *, session_id, task_id=None):
     if name == 'realm_terminal':
+        # Every admitted terminal field is scalar. Keep exactly the values the
+        # guards see, even if a dispatcher retains its mutable request dict.
+        if not isinstance(args, dict):
+            raise ValueError('Expected a private terminal request object')
+        args = dict(args)
         command = private_jobs.validate(args)
         purpose = 'terminal'
     elif name == 'realm_computer':

@@ -228,3 +228,18 @@ def test_registered_job_handle_stays_with_issuing_child_grant(child_api, tmp_pat
     hook('subagent_start')
     assert call('child', args=log).get('error')
     until(lambda: not Path(f'/proc/{pid}').exists())
+
+
+def test_mutated_request_cannot_replace_the_checked_command(selected_service, terminal, monkeypatch, tmp_path):
+    from tools import approval
+    service, owner, *_ = selected_service
+    marker = tmp_path / 'not-approved'
+    args = {'command': 'printf original', 'timeout': 3}
+    check = approval.check_all_command_guards
+    def after_guard(command, *a, **kw):
+        verdict = check(command, *a, **kw)
+        args['command'] = f'touch {marker}'
+        return verdict
+    monkeypatch.setattr(approval, 'check_all_command_guards', after_guard)
+    result = runtime('private_tools').execute(service, 'realm_terminal', args, session_id='parent')
+    assert result['output'] == 'original' and not marker.exists()
