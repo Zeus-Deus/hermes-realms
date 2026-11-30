@@ -34,6 +34,13 @@ class Lease:
     context: PrivateLaunch
     revoked: bool = False
     frame: tuple | None = None
+    driver: tuple | None = None
+
+    def close_driver(self):
+        cached, self.driver = self.driver, None
+        self.frame = None
+        if cached:
+            cached[3].__exit__(None, None, None)
 
     def check(self):
         if self.revoked or not self.context.validate():
@@ -60,6 +67,7 @@ def release_targets(service, owner, *, purpose=None):
         if key[0] == owner and (purpose is None or key[2] == purpose):
             service._target_contexts.pop(key)
             value[2].revoked = True
+            value[2].close_driver()
 
 
 def _access_epoch(service, owner, realm_id):
@@ -152,6 +160,7 @@ def context_for(service, owner, purpose, *, selected=None, record=None):
             return current[2]
         if current:
             current[2].revoked = True
+            current[2].close_driver()
         context = _BUILDERS[kind](service, owner, record, purpose)
         lease = Lease(context)
         service._target_contexts[key] = (record["id"], incarnation, lease)

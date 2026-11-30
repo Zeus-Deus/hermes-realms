@@ -20,6 +20,7 @@ from pathlib import Path
 args=sys.argv[1:]; verb=args[0]; endpoint=args[args.index('--socket')+1]
 if verb=='serve':
  assert '--embedded' in args and args[args.index('--permission-mode')+1]=='standard'
+ with Path(__file__).with_name('starts').open('a') as log: log.write('S')
  sock=socket.socket(socket.AF_UNIX); sock.bind(endpoint); sock.listen(); time.sleep(40)
 elif verb=='status':
  if not Path(endpoint).is_socket(): sys.exit(1)
@@ -63,8 +64,10 @@ elif verb=='call':
         call('click', x=0, y=0)
     call('capture')
     assert call('click', x=0, y=0, capture_after=True)['_multimodal']
+    before = (directory/'starts').read_bytes()
     assert call('scroll', direction='down', amount=3, capture_after=True)['_multimodal']
     call('click', x=0, y=0, button='right', click_count=2)
+    assert (directory/'starts').read_bytes() == before
     # The same child session id may be continued. A prior incarnation's
     # capture cannot authorize the continued child's first input.
     from hermes_cli.plugins import get_plugin_manager

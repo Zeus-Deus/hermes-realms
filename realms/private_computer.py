@@ -1,6 +1,6 @@
-"""One driver per request. No default socket, machine-wide daemon or input retry."""
+"""Lease-scoped private driver. No default socket, machine-wide daemon or input retry."""
 import base64
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -113,8 +113,62 @@ def use(service, owner, session_id, lease, selection, args, approved_policy):
         width, height = previous[1]
         if any(args[k] >= (width if k.endswith('x') else height) for k in COORDS & args.keys()):
             raise ValueError('Coordinate is outside the captured screen')
+    key = binding, getattr(lease, 'frame_grant', None)
+    cached = lease.driver
+    if cached and (cached[0] != key or cached[1].poll() is not None):
+        lease.close_driver()
+        if inputs:
+            raise PermissionError('Private driver changed; capture before input')
+    if lease.driver is None:
+        lifetime = _driver(binary, runtime, endpoint, mode, data, launch, env)
+        server, common = lifetime.__enter__()
+        lease.driver = (key, server, common, lifetime)
+    _, server, common, _ = lease.driver
+    try:
+        def call(name, body):
+            check()
+            if server.poll() is not None:
+                raise RuntimeError('Private driver stopped')
+            result = subprocess.run([str(binary), 'call', name, json.dumps(body), *common],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    cwd=runtime, env=env, timeout=15, check=True)
+            reply = json.loads(result.stdout)
+            if not isinstance(reply, dict) or reply.get('error') or reply.get('isError') or reply.get('is_error'):
+                raise RuntimeError('Private driver refused; do not replay input')
+            return reply
+        with ControlAuthority.agent_dispatch(service.home / 'realms/viewer'):
+            check()
+            if launch.desktop_attestor and launch.desktop_attestor() != desktop:
+                raise PermissionError('Guest desktop changed')
+            if inputs:
+                name = {'key': 'press_key', 'type': 'type_text'}.get(args['action'], args['action'])
+                body = {k: args[k] for k in FIELDS[args['action']]}
+                if name == 'click':
+                    body['button'] = args.get('button', 'left')
+                    if args.get('click_count') == 2:
+                        name = 'double_click'
+                if name == 'scroll':
+                    body['amount'] = args.get('amount', 3)
+                call(name, {**body, 'target': {'kind': 'desktop', 'display_id': 'primary'}, 'session': launch.session_name})
+                check()
+                if not args.get('capture_after'):
+                    return {'action': args['action'], 'message': 'Input sent. Capture to verify the effect.'}
+            call('set_config', {'session': launch.session_name, 'key': 'capture_scope', 'value': 'desktop'})
+            size, result = _image(call('get_desktop_state', {'session': launch.session_name}))
+            check()
+            lease.frame = binding, size
+            return result
+    except BaseException:
+        lease.close_driver()
+        raise
+
+
+@contextmanager
+def _driver(binary, runtime, endpoint, mode, data, launch, env):
     common = ['--socket', str(endpoint)]
-    flags = ['--embedded', *common, '--permission-mode', mode]
+    flags = ['--embedded', *common, '--no-permissions-gate', '--permission-mode', mode]
+    if mode == 'unrestricted':
+        flags.append('--dangerously-bypass-approvals')
     if launch.no_overlay:
         flags.append('--no-overlay')
     elif launch.theme:
@@ -140,39 +194,7 @@ def use(service, owner, session_id, lease, selection, args, approved_policy):
                 time.sleep(.1)
             else:
                 raise RuntimeError('Private driver did not become ready')
-            def call(name, body):
-                check()
-                if server.poll() is not None:
-                    raise RuntimeError('Private driver stopped')
-                result = subprocess.run([str(binary), 'call', name, json.dumps(body), *common],
-                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                        cwd=runtime, env=env, timeout=15, check=True)
-                reply = json.loads(result.stdout)
-                if not isinstance(reply, dict) or reply.get('error') or reply.get('isError') or reply.get('is_error'):
-                    raise RuntimeError('Private driver refused; do not replay input')
-                return reply
-            with ControlAuthority.agent_dispatch(service.home / 'realms/viewer'):
-                check()
-                if launch.desktop_attestor and launch.desktop_attestor() != desktop:
-                    raise PermissionError('Guest desktop changed')
-                if inputs:
-                    name = {'key': 'press_key', 'type': 'type_text'}.get(args['action'], args['action'])
-                    body = {k: args[k] for k in FIELDS[args['action']]}
-                    if name == 'click':
-                        body['button'] = args.get('button', 'left')
-                        if args.get('click_count') == 2:
-                            name = 'double_click'
-                    if name == 'scroll':
-                        body['amount'] = args.get('amount', 3)
-                    call(name, {**body, 'target': {'kind': 'desktop', 'display_id': 'primary'}, 'session': launch.session_name})
-                    check()
-                    if not args.get('capture_after'):
-                        return {'action': args['action'], 'message': 'Input sent. Capture to verify the effect.'}
-                call('set_config', {'session': launch.session_name, 'key': 'capture_scope', 'value': 'desktop'})
-                size, result = _image(call('get_desktop_state', {'session': launch.session_name}))
-                check()
-                lease.frame = binding, size
-                return result
+            yield server, common
         finally:
             if server.poll() is None:
                 server.terminate()
