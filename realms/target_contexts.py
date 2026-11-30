@@ -124,7 +124,11 @@ def _vm_context(service, owner, record, purpose):
         )
     else:
         prefix = service.vm.command_prefix(record["id"])
-    return PrivateLaunch(command_prefix=prefix, computer_use=launch, validate=lambda: service._vm_valid(record, owner))
+    # These are host-side wrappers: ssh_options resolves the explicitly selected
+    # identity relative to HOME. An empty environment falls back to getpwuid.
+    # The guest receives its own HOME, never this directory or an SSH agent.
+    return PrivateLaunch(command_prefix=prefix, computer_use=launch, env_set={'HOME': str(Path.home())},
+                         validate=lambda: service._vm_valid(record, owner))
 
 
 _BUILDERS = {"realm": _regular_context, "omarchy-vm": _vm_context}

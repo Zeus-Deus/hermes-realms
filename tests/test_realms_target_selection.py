@@ -10,6 +10,21 @@ pytestmark = pytest.mark.platforms("linux")
 ROOT = HERMES_ROOT
 
 
+def test_guest_transport_resolves_key_in_callers_home(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    from types import SimpleNamespace
+    from realms_test_paths import runtime
+
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('SSH_AUTH_SOCK', '/unrelated/agent')
+    vm = SimpleNamespace(command_prefix=lambda _: (sys.executable, '-I', '-c'))
+    launch = runtime('target_contexts')._vm_context(SimpleNamespace(vm=vm), 'owner', {'id': 'guest'}, 'terminal')
+    code = "import os,pathlib; assert 'SSH_AUTH_SOCK' not in os.environ; print(pathlib.Path.home())"
+    assert subprocess.check_output([*launch.command_prefix, code], env=launch.env_set, text=True).strip() == os.environ['HOME']
+
+
 @pytest.fixture
 def selected_service(tmp_path, monkeypatch):
     from realms_test_paths import runtime
