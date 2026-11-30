@@ -487,7 +487,7 @@ def vm_setup_status(home=None):
 
     try:
         report = preflight(home)
-    except (ValueError, OSError, RuntimeError) as exc:
+    except (ValueError, OSError) as exc:
         return {"ready": False, "message": "Omarchy VM unavailable: " + str(exc) + ". Run hermes realms vm doctor in the owning profile."}
     if report["ok"]:
         return {"ready": True, "message": "Omarchy VM realm dependencies are available."}
@@ -792,11 +792,18 @@ class RealmIntegration:
         return [record for record in records if record.get("status") == "running"]
 
     def status(self, owner, *, session_id=None):
+        from .lifecycle import RealmError
         from .permission_transition import held_status
         permission = self.owners.permission(owner)
+        try:
+            vm_setup = vm_setup_status(self.home)
+        except RealmError as exc:
+            # Observation can show the other kind; allocation must still raise
+            # the original ownership error, not offer to install over the base.
+            vm_setup = {"ready": False, "message": f"{exc}. Inspect the owning profile with hermes realms vm doctor."}
         info = {"profile_home": str(self.home), "session_id": session_id,
                 "setup": setup_status(driver_executable=self.driver_executable, preflight=True),
-                "vm_setup": vm_setup_status(self.home),
+                "vm_setup": vm_setup,
                 "watch": {"local": "For a live desktop, use /realm watch or the Watch button above the Desktop composer.",
                           "remote": "On the owning backend run hermes realms view ID over SSH. Run the printed SSH tunnel command on the viewing device and open the link there. Do not share the ticket."},
                 "regular_isolation": "The private desktop shares the host filesystem, network and kernel. Use $TMPDIR for Realm-local temp files; absolute /tmp is shared with the host."}
