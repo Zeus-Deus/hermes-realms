@@ -210,4 +210,3 @@ def register(ctx):
         active = True
     except Exception:
         logging.getLogger(__name__).exception("Realms activation incomplete; execution paused")
-

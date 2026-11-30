@@ -43,10 +43,10 @@ app's SDK, React and Vite config, so they need the Hermes checkout's installed
 `node_modules`:
 
 ```sh
-cd /path/to/hermes-agent && npm ci
+cd /path/to/hermes-agent/apps/desktop  # install the dependencies from this checkout’s lockfile
 cd /path/to/hermes-realms
-ln -s /path/to/hermes-agent/node_modules node_modules   # vitest resolves from here; gitignored
-HERMES_AGENT_DIR=/path/to/hermes-agent npx vitest run --config desktop/vitest.config.mts
+ln -s /path/to/hermes-agent/apps/desktop/node_modules node_modules   # vitest resolves from here; gitignored
+HERMES_AGENT_DIR=/path/to/hermes-agent node_modules/.bin/vitest run --config desktop/vitest.config.mts
 ```
 
 `desktop/plugin.js` is generated from `desktop/plugin-source.js` and its sibling
