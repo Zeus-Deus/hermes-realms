@@ -69,74 +69,43 @@ and Realm status remain available to the agent. An explicitly stored legacy
 `host` choice retains ordinary backend access, but cannot re-enable targets
 without review. Manual Disable never converts a held conversation.
 
-On a cold candidate runtime, use **Use optional targets…** in this conversation's
-existing Realm status controls. The manual CLI/gateway equivalent is **`/realm
-review`**. Both require a new explicit native decision, independently of YOLO,
-approval-off or remembered tool grants. Cancel, unavailable consent transport,
-changed owner/profile/backend, or changed review scope leaves permissions alone.
-After acceptance, make a new explicit tool attempt; the held operation is not
-replayed. Ordinary tools use the conversation's configured original backend,
-not necessarily the Desktop client's machine. Physical-desktop authority is not
-granted. Explicit mode/kind and Disable remain unchanged; an unset mode becomes
-stored `ask` in the acceptance transaction so the reviewed unselected state
-cannot change with a later profile default. Converted unset/ask target use
-stays unselected until explicitly enabled.
+On the official API, use **`/realm review`** manually in an earlier conversation
+with no recorded Realm use. This asks for a new user decision through Hermes
+elicitation, independently of YOLO, approval-off or remembered tool grants.
+Cancel, unavailable consent, a different owner/profile/backend or a changed
+proposal leaves the hold in place. Acceptance never replays the held operation.
+Ordinary tools use the conversation's configured original backend, not
+necessarily the Desktop client's machine. An unset mode becomes stored `ask`
+so a future profile default cannot silently select a target.
+
+**Chats with evidence of legacy Realm use stay held.** Official Hermes cannot
+inspect old execution leases. A saved target, setup intent, recorded `realm`
+mode or an old Disable that erased the previous mode rules out conversion on
+this backend. Export and verify work, retire the old execution, and complete
+review on the original runtime before switching. Never remove the ledger or
+mark a held session fresh to release it. If retirement cannot be verified,
+leave it held.
 
 ### One decision for every chat with no recorded Realm use
-Most earlier conversations never used a Realm. Reviewing them one by one adds
-nothing, so the user can release all of them with **one explicit decision**.
-The rule stays the same: a user decision is still required, and missing metadata
-is still not taken as freshness. The decision can be made in any of these ways:
 
-- **Enable-time setup.** The consented plugin setup step lists `N earlier chats
-  with no Realm use will run on your normal desktop (agent outside the Realm;
-  Realm available as a tool). M chats that used a Realm keep asking for /realm
-  review.` Accepting that consent is the decision. The reviewed scope is part of
-  the setup revision. If the set of chats changes between review and run, the
-  setup refuses and the consent is requested again.
-- **`/realm review unused`** (also `--all-unused`), typed by the user. Typing the
-  command is the decision, so there is no further prompt. The agent's `realm`
-  tool cannot issue it.
-- **`hermes realms review unused`** from the profile's administrator. Use
-  `--dry-run` to count without changing anything.
+- `/realm review unused` (also `--all-unused`) is a manual slash command, not a
+  model action. Typing it is the decision; there is no additional prompt.
+- `hermes realms review unused --dry-run` counts eligible and held chats in the
+  selected profile without changing permissions. Remove `--dry-run` to release
+  the eligible chats and remember this decision for later eligible resumes.
 
-"No recorded Realm use" means the same criteria that decide which conversations
-a failed load pauses: no stored `realm` mode, no chosen or requested kind, no
-setup intent, and no `r-`/`v-` resource record naming the conversation. It also
-requires a recognized pre-contract permission (NULL or `legacy-held-v0`) and no
-attached old execution lease. Each released conversation gets the same ledger
-change as `/realm review`: contract `optional-targets-v1`, an unset mode stored
-as `ask`, an explicit choice (including Disable) preserved, and a receipt bound
-to this profile and owner. The receipt records the decision's scope
-(`no-recorded-realm-use`), its digest and its provenance (`setup-consent`,
-`slash-command` or `cli`). It is never labelled fresh. Conversations with
-recorded Realm use stay held for individual `/realm review`. The operation is
-idempotent.
+Eligibility requires a held pre-contract row with no permission receipt,
+selected/requested kind, setup intent, stored `realm` mode or resource naming
+that owner or any of its aliases. An ambiguous resource alias excludes all
+possible owners. The release writes only plugin-private receipts; it does not
+change prompts, history, workspace contents or compute. There is no bulk undo.
+A decision belongs to the profile where it was made; copying it to another
+profile does not transfer authority.
 
-The decision is stored for this profile, so an earlier conversation Realms
-first sees afterwards gets the same treatment when it is bound, under the same
-criteria (receipt provenance `remembered-decision`). An example is a chat from
-before the plugin was installed that is reopened later. A store copied from
-another profile does not carry the decision.
-
-The host's setup contract has one yes/no consent per revision. Declining it
-leaves the plugin disabled, and a disabled plugin holds no conversation.
-Enabling while keeping every earlier chat held is therefore not offered at
-enable time. Accepting also installs the driver. The bulk release has no
-separate undo. With nothing left to decide, setup reports ready and asks
-nothing more. A profile that already had Realms enabled before this change is
-not asked again automatically; use `/realm review unused` there.
-
-This is permission conversion only: no prompt/history rewriting, mode reset,
-target startup, guest adoption, export, Stop or Delete. It does not establish
-data durability or authorize retirement of old compute. An attached old parent
-execution lease refuses review. Before retiring an active legacy regular Realm,
-export and verify its selected saved work using the manual procedure above;
-permission acceptance does not perform that recovery. Freshness is
-published by unseeded native session creation, classic CLI creation and `/new`,
-and core-generated agent IDs. CLI `/resume` and `/branch` remain continuations;
-caller-supplied IDs without trusted lifecycle provenance remain conservative
-and may require review even when the caller intended a new session.
+**Enabling the plugin or installing a driver is not permission consent.** Old
+receipts from the previous enable-time workflow remain readable, but no new
+release is made during setup. A disabled or absent plugin cannot enforce any
+hold. Do not use an unguarded backend to resume protected chats.
 
 ## When Realms cannot load
 If the plugin is enabled but its runtime fails to import or start (for
@@ -146,10 +115,9 @@ silently runs on the host. The middleware reads the ownership store without
 writing it. Conversations it records as using a Realm (stored `realm` mode,
 kind, requested kind, setup intent, or a resource record), and earlier
 conversations still held for permission review, are paused with
-`realms_load_failed` and the underlying error; all other conversations run
-normally, as does a conversation the store has never seen (it cannot be in a
-Realm). A call without a conversation identity is paused while any
-conversation uses a Realm or is held. If the ownership store itself cannot be read, no
+`realms_load_failed` and the underlying error; unrecognized or conflicting identity is not evidence that a chat is unrelated.
+A call without a proven identity is paused while any conversation uses a Realm
+or is held. If the ownership store itself cannot be read, no
 conversation can be told apart and every tool is paused with
 `realms_store_unavailable`. The `realm` tool and `/realm` commands report the
 same error.

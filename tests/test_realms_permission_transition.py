@@ -126,8 +126,8 @@ def test_pending_native_activation_cannot_change_authority_or_compute(registered
 def test_native_review_cancel_scope_drift_accept_and_prompt_bytes(registered, monkeypatch):
     service, _ = registered
     transition = load("permission_transition")
-    owner = service.bind(session_id="private", runtime_session_id="runtime", stored_session_id="stored")
-    identity = {"runtime_session_id": "runtime", "stored_session_id": "stored"}
+    owner = service.bind(session_id="unset", stored_session_id="unset")
+    identity = {"stored_session_id": "unset"}
     before = service.owners.permission(owner)
     proposal = transition.prepare(service, owner, identity)
     assert service.owners.permission(owner) == before
@@ -153,22 +153,23 @@ def test_native_review_cancel_scope_drift_accept_and_prompt_bytes(registered, mo
     assert service.owners.permission("off")["state"] == "legacy-host"
 
 
+
 def test_native_api_and_manual_elicitation_are_not_model_confirmation(registered, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from hermes_cli.plugins import get_plugin_command_handler
     from tools import approval_prompt
     service, _ = registered
-    service.bind(session_id="private", runtime_session_id="runtime", stored_session_id="stored")
+    service.bind(session_id="unset", stored_session_id="unset")
     api = runpy.run_path(str(PLUGIN / "dashboard/plugin_api.py"))
     app = FastAPI()
     app.include_router(api["router"])
-    identity = {"runtime_session_id": "runtime", "stored_session_id": "stored"}
+    identity = {"stored_session_id": "unset"}
     with TestClient(app) as client:
         proposal = client.post("/realms/permissions/prepare", json=identity)
         assert proposal.status_code == 200, proposal.text
         assert client.post("/realms/permissions/accept", json={**identity, "digest": proposal.json()["digest"], "confirmed": True}).status_code == 422
-        assert service.owners.permission("private")["state"] == "legacy-pending"
+        assert service.owners.permission("unset")["state"] == "legacy-pending"
         result = client.post("/realms/permissions/accept", json={**identity, "digest": proposal.json()["digest"]})
         assert result.status_code == 200 and result.json()["state"] == "optional"
     command = get_plugin_command_handler("realm")
@@ -190,13 +191,16 @@ def test_native_api_and_manual_elicitation_are_not_model_confirmation(registered
     assert service.owners.permission("ask")["state"] == "optional"
 
 
+
 def test_disable_does_not_convert_and_unselected_conversion_does_not_enable_targets(registered):
     service, _ = registered
     service.command("off", session_id="private")
     assert service.owners.mode("private", None) == "host"
     assert service.owners.permission("private")["state"] == "legacy-pending"
     t = load("permission_transition")
-    for owner in ("private", "unset", "ask", "off"):
+    with pytest.raises(integration.OwnerError, match="original runtime"):
+        t.prepare(service, "private", {"session_id": "private"})
+    for owner in ("unset", "ask", "off"):
         proposal = t.prepare(service, owner, {"session_id": owner})
         t.accept_native(service, owner, {"session_id": owner}, proposal["digest"], provenance="desktop")
         with pytest.raises(integration.OwnerError):
@@ -233,26 +237,13 @@ def test_managed_inline_and_concurrent_dispatch_held_with_fresh_task_positive(re
     assert json.loads(model_tools.handle_function_call("permission_task_probe", {}, session_id="private", task_id="next-task"))["error_code"] == "legacy_permission_review_required"
 
 
-def test_native_create_and_resume_classify_before_lazy_agent_build(registered, monkeypatch):
-    from tui_gateway import server
-    from hermes_state import SessionDB
-    service, _ = registered
-    monkeypatch.setattr(server, "_sessions", {})
-    monkeypatch.setattr(server, "_schedule_agent_build", lambda *a, **kw: None)
-    monkeypatch.setattr(server, "_schedule_session_cap_enforcement", lambda: None)
-    with SessionDB(db_path=service.home / "state.db") as db:
-        db.create_session("private", source="desktop")
-    created = server._methods["session.create"]("new", {"source": "desktop"})
-    assert "error" not in created, created
-    result = created["result"]
-    owner = service.owners.resolve(runtime_session_id=result["session_id"])
-    assert service.owners.permission(owner)["state"] == "optional"
-    resumed = server._methods["session.resume"]("old", {"session_id": "private", "source": "desktop", "lazy": True})
-    assert "error" not in resumed, resumed
-    assert service.owners.resolve(runtime_session_id=resumed["result"]["session_id"]) == "private"
-    assert service.owners.permission("private")["state"] == "legacy-pending"
-    for record in server._sessions.values():
-        server._finalize_session(record)
+def test_registered_open_hook_classifies_by_official_stored_id(registered):
+    service, manager = registered
+    for owner, reason, state in [("new", "create", "optional"), ("private", "resume", "legacy-pending"),
+                                 ("historical", "resume", "legacy-pending"), ("ask", "create", "legacy-pending")]:
+        manager.invoke_hook("on_session_open", session_id=owner, reason=reason, platform="desktop")
+        assert service.owners.resolve(stored_session_id=owner) == owner
+        assert service.owners.permission(owner)["state"] == state
 
 
 def test_permission_conversion_preserves_real_cached_prompt_and_history(registered, monkeypatch):
@@ -263,14 +254,13 @@ def test_permission_conversion_preserves_real_cached_prompt_and_history(register
     service, _ = registered
     old = "Legacy conversation is private.\nLiteral old bytes: café\n"
     with SessionDB(db_path=service.home / "state.db") as db:
-        db.create_session("private", source="cli")
-        db.update_system_prompt("private", old)
-        db.append_message("private", role="user", content="Original input\n")
-        db.append_message("private", role="assistant", content="Original reply\n")
-        before = db.get_messages("private")
+        db.create_session("ask", source="cli", system_prompt=old)
+        db.append_message("ask", role="user", content="Original input\n")
+        db.append_message("ask", role="assistant", content="Original reply\n")
+        before = db.get_messages("ask")
         with patch("model_tools.get_tool_definitions", return_value=[]), patch("model_tools.check_toolset_requirements", return_value={}):
             agent = AIAgent(model="test-model", api_key="test", provider="custom", base_url="http://127.0.0.1:1/v1",
-                            session_db=db, session_id="private", enabled_toolsets=[], quiet_mode=True,
+                            session_db=db, session_id="ask", enabled_toolsets=[], quiet_mode=True,
                             skip_context_files=True, skip_memory=True, skip_background_review=True)
         monkeypatch.setattr(agent, "_build_system_prompt", lambda *a: pytest.fail("old prompt was rebuilt"))
         try:
@@ -278,15 +268,16 @@ def test_permission_conversion_preserves_real_cached_prompt_and_history(register
             _restore_or_build_system_prompt(agent, None, history)
             assert agent._cached_system_prompt == old
             t = load("permission_transition")
-            review = t.prepare(service, "private", {"session_id": "private"})
-            t.accept_native(service, "private", {"session_id": "private"}, review["digest"], provenance="desktop")
+            review = t.prepare(service, "ask", {"session_id": "ask"})
+            t.accept_native(service, "ask", {"session_id": "ask"}, review["digest"], provenance="desktop")
             _restore_or_build_system_prompt(agent, None, history)
             assert agent._cached_system_prompt == old
-            assert db.get_session("private")["system_prompt"] == old
-            assert db.get_messages("private") == before
+            assert db.get_session("ask")["system_prompt"] == old
+            assert db.get_messages("ask") == before
             assert history == [{"role": r["role"], "content": r["content"]} for r in before]
         finally:
             agent.close()
+
 
 
 def test_owned_resource_without_metadata_is_not_fresh_and_review_is_nonreconciling(registered, monkeypatch, request):
@@ -300,28 +291,17 @@ def test_owned_resource_without_metadata_is_not_fresh_and_review_is_nonreconcili
     assert service.owners.permission(owner)["state"] == "legacy-pending"
     monkeypatch.setattr(service.manager, "list", lambda: pytest.fail("review reconciled legacy compute"))
     t = load("permission_transition")
-    review = t.prepare(service, owner, {"session_id": owner})
-    assert review["resources"][0]["id"] == resource["id"]
+    with pytest.raises(integration.OwnerError, match="original runtime"):
+        t.prepare(service, owner, {"session_id": owner})
     assert service.status(owner)["realms"][0]["id"] == resource["id"]
-    path.write_bytes(raw + b" ")
-    with pytest.raises(integration.OwnerError, match="changed"):
-        t.accept_native(service, owner, {"session_id": owner}, review["digest"], provenance="desktop")
-    assert path.read_bytes() == raw + b" "
-    # Registry is an inert, intentionally incomplete metadata fixture, not compute.
+    assert path.read_bytes() == raw
     path.unlink()
 
 
-def test_copied_receipt_unknown_contract_and_old_parent_lease_fail_closed(registered):
-    from hermes_cli.session_execution import SessionExecutionContext, register_session_execution_context, remove_session_execution_context
+def test_copied_receipt_and_unknown_contract_fail_closed(registered):
     service, _ = registered
     t = load("permission_transition")
-    owner = "private"
-    register_session_execution_context(owner, SessionExecutionContext())
-    try:
-        with pytest.raises(integration.OwnerError, match="still attached"):
-            t.prepare(service, owner, {"session_id": owner})
-    finally:
-        remove_session_execution_context(owner)
+    owner = "unset"
     proposal = t.prepare(service, owner, {"session_id": owner})
     t.accept_native(service, owner, {"session_id": owner}, proposal["digest"], provenance="desktop")
     other = integration.OwnershipStore(service.home.parent / "copied")
@@ -336,26 +316,21 @@ def test_copied_receipt_unknown_contract_and_old_parent_lease_fail_closed(regist
         t.prepare(service, "ask", {"session_id": "ask"})
 
 
+
 def test_cached_target_admission_cannot_bypass_pending_contract(registered):
-    from hermes_cli.session_execution import SessionExecutionError
+    SessionExecutionError = load("target_contexts").SessionExecutionError
     service, _ = registered
     with pytest.raises(SessionExecutionError, match="permission"):
         load("target_contexts")._access_epoch(service, "private", "inert-target")
 
 
-def test_pending_managed_discovery_can_bind_its_new_trusted_task(registered, monkeypatch):
-    from types import SimpleNamespace
-    from agent import tool_executor
+def test_pending_managed_discovery_can_bind_its_new_trusted_task(registered):
+    from hermes_cli.middleware import run_tool_execution_middleware
     service, _ = registered
-    monkeypatch.setattr(tool_executor, "_begin_tool_execution", lambda *a: None)
-    monkeypatch.setattr(tool_executor, "_run_with_activity_heartbeat", lambda agent, name, fn: fn())
-    agent = SimpleNamespace(session_id="private", _tool_guardrails=SimpleNamespace(
-        before_call=lambda *a: SimpleNamespace(allows_execution=True)))
     for name in ("clarify", "tool_search", "tool_describe", "skill_view", "skills_list"):
-        result = tool_executor._run_agent_tool_execution_middleware(
-            agent, function_name=name, function_args={}, effective_task_id="new-discovery-task",
-            tool_call_id=name, execute=lambda args: json.dumps({"discovery": True}))
-        assert json.loads(result.result) == {"discovery": True}
+        result = run_tool_execution_middleware(name, {}, lambda args: "discovery", session_id="private", task_id="new-discovery-task")
+        assert result == "discovery"
+    assert service.owners.resolve(task_id="new-discovery-task") == "private"
     assert service.owners.permission("private")["state"] == "legacy-pending"
 
 
@@ -433,31 +408,33 @@ def test_manual_review_has_no_unattended_or_yolo_acceptance_fallback(registered,
     # Actual elicitation routing, with no human notifier registered for this owner.
     seen = []
     monkeypatch.setattr(approval, "_gateway_notify_cb", lambda key: seen.append(key) or None)
-    before = service.owners.permission("private")
-    result = json.loads(get_plugin_command_handler("realm")("review", session_id="private"))
+    before = service.owners.permission("ask")
+    result = json.loads(get_plugin_command_handler("realm")("review", session_id="ask"))
     assert result["accepted"] is False
-    assert seen == ["private"]
-    assert service.owners.permission("private") == before
+    assert seen == ["ask"]
+    assert service.owners.permission("ask") == before
+
 
 
 def test_simultaneous_accepts_commit_only_one_receipt(registered):
     from concurrent.futures import ThreadPoolExecutor
     service, _ = registered
     t = load("permission_transition")
-    review = t.prepare(service, "private", {"session_id": "private"})
+    review = t.prepare(service, "ask", {"session_id": "ask"})
     def accept():
         try:
-            t.accept_native(service, "private", {"session_id": "private"}, review["digest"], provenance="desktop")
+            t.accept_native(service, "ask", {"session_id": "ask"}, review["digest"], provenance="desktop")
             return True
         except integration.OwnerError:
             return False
     with ThreadPoolExecutor(max_workers=2) as pool:
         verdicts = list(pool.map(lambda _: accept(), range(2)))
     assert verdicts.count(True) == 1 and verdicts.count(False) == 1
-    assert integration.OwnershipStore(service.home, readonly=True).permission("private")["state"] == "optional"
+    assert integration.OwnershipStore(service.home, readonly=True).permission("ask")["state"] == "optional"
 
 
 @pytest.mark.parametrize("phase", ["before-commit", "after-commit"])
+
 def test_process_death_respects_atomic_permission_commit(registered, phase):
     service, _ = registered
     code = '''
@@ -527,3 +504,32 @@ def test_special_resource_rejection_does_not_leak_descriptors(registered, reques
         with pytest.raises((PermissionError, OSError)):
             load("permission_transition")._resources(service, "private")
     assert fd_count() == before
+
+@pytest.mark.parametrize("evidence", ["recorded-alias", "setup-intent"])
+def test_new_legacy_evidence_during_review_preserves_hold(registered, evidence, request):
+    service, _ = registered
+    owner = service.bind(session_id="ask", stored_session_id="earlier-alias")
+    transition = load("permission_transition")
+    identity = {"session_id": owner}
+    proposal = transition.prepare(service, owner, identity)
+    if evidence == "setup-intent":
+        with service.owners.connection() as db:
+            db.execute("UPDATE owners SET setup_intent='{}' WHERE id=?", (owner,))
+    else:
+        record = {"id": "r-" + "c" * 24, "session_id": "earlier-alias", "home": str(service.home)}
+        path = service.home / "realms" / (record["id"] + ".json")
+        path.write_text(json.dumps(record))
+        request.addfinalizer(lambda: path.unlink(missing_ok=True))
+    with pytest.raises(integration.OwnerError, match="original runtime"):
+        transition.accept_native(service, owner, identity, proposal["digest"], provenance="desktop")
+    assert service.owners.permission(owner)["state"] == "legacy-pending"
+
+def test_lost_routing_argument_cannot_become_an_ordinary_command(registered):
+    from hermes_cli.middleware import run_tool_execution_middleware
+    _service, manager = registered
+    manager.invoke_hook("on_session_open", session_id="fresh", reason="create", platform="cli")
+    calls = []
+    result = run_tool_execution_middleware("terminal", {"command": "true"}, calls.append,
+                                           original_args={"command": "true", "target": "realm"}, session_id="fresh")
+    assert calls == []
+    assert json.loads(result)["error_code"] == "realms_private_tool_required"

@@ -78,10 +78,6 @@ def test_reconciliation_preserves_legacy_recovery_without_replacement(tmp_path, 
 
 @pytest.mark.parametrize("action", ["stop", "internal-stop", "finalize", "unload"])
 def test_service_preflights_every_affected_record_before_authority_changes(tmp_path, monkeypatch, action):
-    from hermes_cli.session_execution import (
-        SessionExecutionContext, register_session_execution_context,
-        resolve_session_execution_context, remove_session_execution_context,
-    )
     integration, life = load("integration"), load("lifecycle")
     service = integration.RealmIntegration(tmp_path)
     owner = service.bind(session_id="legacy-owner")
@@ -92,10 +88,8 @@ def test_service_preflights_every_affected_record_before_authority_changes(tmp_p
         service.manager.registry.put(record)
     service._attachments[owner] = (legacy["generation"], (), legacy["id"])
     service._setup_owners.add(owner)
-    target = "legacy-guard-target-" + legacy["generation"]
-    register_session_execution_context(target, SessionExecutionContext())
-    lease = resolve_session_execution_context(session_id=target)
-    assert lease is not None
+    contexts = load("target_contexts")
+    lease = contexts.Lease(contexts.PrivateLaunch())
     service._target_contexts[owner, "realm", "cua"] = (legacy["id"], legacy["generation"], lease)
     viewer = load("bridge").get_profile_viewer(tmp_path)
     assert viewer.authority.acquire(legacy["id"], legacy["generation"], "human")
@@ -130,7 +124,7 @@ def test_service_preflights_every_affected_record_before_authority_changes(tmp_p
         row = next(row for row in status["realms"] if row["id"] == legacy["id"])
         assert "export required" in row["error"]
     finally:
-        remove_session_execution_context(target)
+        load("target_contexts").release_targets(service, owner)
         load("bridge").close_profile_viewer(tmp_path)
 
 

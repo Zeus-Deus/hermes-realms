@@ -14,11 +14,12 @@ RECORD = "r-" + "e" * 24
 UNUSED = {
     "unset": {},
     "ask": {"mode": "ask"},
-    "disabled-held": {"mode": "host", "execution_contract": "legacy-held-v0"},
     "finished": {"setup_generation": 3},
 }
 # Held conversations the store records as using a Realm, or cannot vouch for.
 USED = {
+    # Older Disable erased whether the original mode was realm: cannot prove unused.
+    "disabled-held": {"mode": "host", "execution_contract": "legacy-held-v0"},
     "realm-mode": {"mode": "realm"},
     "kind": {"realm_kind": "realm"},
     "requested": {"requested_kind": "omarchy-vm"},
@@ -138,91 +139,22 @@ def setup_module(tmp_path, monkeypatch):
     return lambda: runpy.run_path(str(PLUGIN_ROOT / "setup.py"))
 
 
-def consented_run(module, home):
-    """The host runner: re-describe in the same module, compare, run, verify."""
-    reviewed = module["describe"](home)
-    current = module["describe"](home)
-    assert current["revision"] == reviewed["revision"]
-    module["run"](home)
-    after = module["describe"](home)
-    assert after["ready"] and after["revision"] == reviewed["revision"], after
-    return reviewed
-
-
-def test_setup_describes_counts_and_run_releases_them(tmp_path, setup_module):
-    home = tmp_path / "profile"
-    store = legacy_store(home)
-    described = setup_module()["describe"](home)
-    text = "\n".join(described["details"])
-    assert not described["ready"]
-    assert (f"{len(UNUSED)} earlier chats with no Realm use will run on your normal desktop "
-            "(agent outside the Realm; Realm available as a tool).") in text
-    assert f"{len(USED)} chats that used a Realm keep asking for /realm review." in text
-    assert states(store)["unset"] == "legacy-pending", "describe must not write"
-
-    with store.connection() as db:
-        db.execute("INSERT INTO owners(id) VALUES ('late')")
-    changed = setup_module()["describe"](home)
-    assert changed["revision"] != described["revision"]
-    assert f"{len(UNUSED) + 1} earlier chats" in "\n".join(changed["details"])
-
-    consented_run(setup_module(), home)
-    assert {o for o, s in states(store).items() if s == "legacy-pending"} == set(USED)
-    assert store.permission("late")["state"] == "optional"
-    assert json.loads(store.permission("late")["receipt"])["provenance"] == "setup-consent"
-    # Nothing left to decide: enabling again asks nothing.
-    again = setup_module()["describe"](home)
-    assert again["ready"] and again["revision"] == changed["revision"]
-
-
-def test_host_setup_runner_describes_without_writing(tmp_path):
-    """The host's own isolated describe subprocess shows the counts and binds them in the revision."""
-    import subprocess
-    import sys
-    from hermes_cli.plugins_setup import _RUNNER
-    home = tmp_path / "profile"
-    store = legacy_store(home)
-    raw = (home / "realms/sessions.sqlite3").read_bytes()
-
-    def describe():
-        out = subprocess.run([sys.executable, "-I", "-B", "-c", _RUNNER, str(PLUGIN_ROOT / "setup.py"),
-                              "describe", str(home), ""], cwd=PLUGIN_ROOT, capture_output=True, text=True,
-                             env={"HERMES_HOME": str(home), "PATH": "/usr/bin:/bin"}, check=True)
-        return json.loads(out.stdout)
-
-    first = describe()
-    assert first["ready"] is False
-    assert f"{len(UNUSED)} earlier chats with no Realm use" in "\n".join(first["details"])
-    assert (home / "realms/sessions.sqlite3").read_bytes() == raw
-    assert describe()["revision"] == first["revision"]
-    with store.connection() as db:
-        db.execute("INSERT INTO owners(id) VALUES ('late')")
-    assert describe()["revision"] != first["revision"]
-
-
-def test_setup_run_refuses_a_count_that_changed_after_review(tmp_path, setup_module):
-    home = tmp_path / "profile"
-    store = legacy_store(home)
-    module = setup_module()
+def install_driver(module, home):
     module["describe"](home)
-    with store.connection() as db:
-        db.execute("INSERT INTO owners(id) VALUES ('late')")
-    with pytest.raises(PermissionError, match="changed"):
-        module["run"](home)
-    assert states(store)["unset"] == "legacy-pending"
+    module["run"](home)
+    assert module["describe"](home)["driver_ready"]
 
 
-def test_fresh_profile_setup_covers_chats_opened_later(tmp_path, setup_module):
+def test_driver_setup_is_not_permission_consent(tmp_path, setup_module):
     home = tmp_path / "profile"
-    home.mkdir()
-    described = setup_module()["describe"](home)
-    assert not described["ready"]
-    assert "Older chats Realms has no record of" in "\n".join(described["details"])
-    assert not (home / "realms").exists(), "describe must not create the store"
-    consented_run(setup_module(), home)
-    store = integration.OwnershipStore(home)
+    store = legacy_store(home)
+    before = states(store)
+    raw = store.path.read_bytes()
+    install_driver(setup_module(), home)
+    assert store.path.read_bytes() == raw
+    assert states(store) == before
     store.bind(session_id="from-before-install", session_origin="resume")
-    assert store.permission("from-before-install")["state"] == "optional"
+    assert store.permission("from-before-install")["state"] == "legacy-pending"
 
 
 @pytest.fixture
@@ -281,3 +213,30 @@ def test_cli_dry_run_counts_and_review_releases(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert (result["released"], result["held"]) == (len(UNUSED), len(USED))
     assert json.loads(store.permission("ask")["receipt"])["provenance"] == "cli"
+
+def test_ambiguous_resource_alias_keeps_every_possible_owner_held(tmp_path):
+    home = tmp_path / "profile"
+    store = legacy_store(home)
+    store.bind(session_id="unset", task_id="shared-alias")
+    store.bind(session_id="ask", stored_session_id="shared-alias")
+    path = home / "realms" / ("v-" + "d" * 24 + ".json")
+    path.write_text(json.dumps({"id": path.stem, "session_id": "shared-alias", "home": str(home)}))
+    review = load("bulk_review")
+    assert {"ask", "unset"} <= set(review.preview(home)["kept"])
+    review.release(home, provenance="cli")
+    assert all(store.permission(owner)["state"] == "legacy-pending" for owner in ("ask", "unset"))
+
+
+def test_bulk_release_rechecks_resource_evidence_at_commit(tmp_path, monkeypatch):
+    home = tmp_path / "profile"
+    store = legacy_store(home)
+    review = load("bulk_review")
+    preview = review.preview
+    def published_during_review(home):
+        result = preview(home)
+        path = home / "realms" / ("r-" + "d" * 24 + ".json")
+        path.write_text(json.dumps({"id": path.stem, "session_id": "ask", "home": str(home)}))
+        return result
+    monkeypatch.setattr(review, "preview", published_during_review)
+    review.release(home, provenance="slash-command")
+    assert store.permission("ask")["state"] == "legacy-pending"

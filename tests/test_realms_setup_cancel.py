@@ -106,7 +106,7 @@ def test_cancel_registered_job_is_owner_bound_idempotent_and_retains_work(rig, m
     assert service.owners.mode("owner", "ask") == "ask"
     assert json.loads(flow._path(service, job["id"]).read_text())["state"] == "cancelled"
     assert Path(load("integration").__file__).is_relative_to(PLUGIN)
-    import hermes_cli.session_execution as core
+    import hermes_cli.plugins as core
     assert Path(core.__file__).is_relative_to(ROOT), core.__file__
 
 

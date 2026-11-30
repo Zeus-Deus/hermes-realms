@@ -62,19 +62,17 @@ Administrative export and restoration must not silently convert the old
 conversation's permissions. Earlier `realm`, `ask` and unset permissions remain
 held on the current runtime until reviewed.
 
-In the existing conversation, choose **Use optional targets…**, or manually use
-**`/realm review`**. Read the owner-specific proposal and make a new explicit
-native decision. Cancel leaves the hold in place. Do not label an old owner fresh
-or edit its ledger to clear the review.
+If the owner has recorded Realm use, **complete the permission review on the
+original runtime after verifying retirement and before switching**. The official
+API has no old execution-lease registry. A stopped record, a disabled target,
+or a successful export is not proof of retirement on the new backend. If the
+original runtime cannot attest and review it, keep the old conversation held;
+do not label it fresh or edit the ledger.
 
-A conversation whose Realm you recovered here has recorded Realm use: a
-resource record, stored `realm` mode or chosen kind. The one-decision bulk
-review (enable-time setup, `/realm review unused` or `hermes realms review
-unused`) therefore leaves it held for this individual review. See
+For an earlier conversation with no recorded use, manually invoke `/realm
+review` and read the proposal, or inspect the eligible population with `hermes
+realms review unused --dry-run`. Driver setup grants no permissions. See
 [Safety](safety.md#one-decision-for-every-chat-with-no-recorded-realm-use).
-If its record is already gone and its row has no Realm state, the bulk review
-treats it like any other chat with no recorded use. Export before retiring
-applies either way.
 
 Acceptance does not export, adopt, start, stop or replay work. It preserves prior
 prompts and history. Continue with a **new explicit action** under the reviewed
@@ -84,7 +82,7 @@ explicit Disable remains in force.
 
 ## Verified scope and limits
 
-Disposable qualification covered selected saved application work, hidden and
+Historical qualification on the earlier runtime covered selected saved application work, hidden and
 binary files, Unicode names, executable/private modes, an empty directory and a
 safe relative symlink. An interrupted export did not trigger retirement. A
 verified export survived old cleanup and restored into a modern durable

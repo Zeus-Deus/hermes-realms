@@ -12,6 +12,7 @@ from typing import Literal
 
 _load_runtime = runpy.run_path(str(Path(__file__).resolve().parents[1] / "realms/_binding.py"))["load_runtime"]
 _integration = _load_runtime("integration")
+LegacyUseError = _load_runtime("permission_transition").LegacyUseError
 OwnerError = _integration.OwnerError
 get_integration = _integration.get_integration
 
@@ -126,6 +127,8 @@ def _permission_call(operation):
     from fastapi.responses import JSONResponse
     try:
         return JSONResponse(operation(), headers={"Cache-Control": "no-store"})
+    except LegacyUseError as exc:
+        raise HTTPException(409, str(exc)) from None
     except (OwnerError, ValueError):
         raise HTTPException(409, "Permission review changed or legacy execution is still attached. Reopen and review again; no guest was changed.") from None
     except OSError:

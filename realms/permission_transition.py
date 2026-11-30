@@ -8,8 +8,8 @@ from .integration import OwnerError
 CONTRACT = "optional-targets-v1"
 HOLD = (
     "This conversation's earlier Realm permissions have not been converted. "
-    "Execution is paused; no host or guest operation was started. Review Use optional "
-    "targets in this conversation's Realm controls, or run /realm review manually. "
+    "Execution is paused; no host or guest operation was started. Run /realm review manually. "
+    "Chats with recorded or uncertain Realm use need review on the original runtime. "
     "Legacy guest work has not been moved or stopped."
 )
 # Envelopes are deliberately NOT allowed: nested status + execution is execution.
@@ -35,7 +35,7 @@ def middleware(service, *, tool_name, args, next_call, session_id=None, task_id=
         from hermes_constants import get_hermes_home
         if Path(get_hermes_home()).resolve() != service.home:
             raise OwnerError("Profile ownership mismatch")
-        if tool_name == "terminal" and "target" in args:
+        if tool_name == "terminal" and ("target" in args or "target" in (context.get("original_args") or {})):
             return json.dumps({"error_code": "realms_private_tool_required",
                                "error": "Nothing ran. Use realm_terminal for a private command."})
         if session_id and service.owners.resolve(allow_missing=True, session_id=session_id) is None:
@@ -52,7 +52,7 @@ def middleware(service, *, tool_name, args, next_call, session_id=None, task_id=
         if state in ("optional", "legacy-host") and tool_name == "computer_use" and (
                 service.owners.mode(owner, service.manager.config.default_mode) == "realm"
                 or service.owners.kind(owner, None) or service.owners.requested_kind(owner)
-                or _resources(service, owner) or state == "legacy-host"):
+                or _owns_record(service, owner) or state == "legacy-host"):
             return json.dumps({"error_code": "realms_private_tool_required",
                                "error": "Physical desktop access refused. Use realm_computer."})
         allowed = state in ("optional", "legacy-host") or tool_name in DISCOVERY or (
@@ -115,6 +115,18 @@ def _resources(service, owner, *, include_record=False):
     return sorted(rows, key=lambda row: row["id"])
 
 
+class LegacyUseError(OwnerError):
+    """Retirement cannot be attested on the official host."""
+
+
+def _owns_record(service, owner):
+    from .realm_state import record_owners
+    # A past runtime may have stored any alias. Ambiguity blocks review, but
+    # does not authorize showing another conversation's resource details.
+    names = {owner, *service.owners.aliases(owner)}
+    return not names.isdisjoint(record_owners(service.home / "realms"))
+
+
 def prepare(service, owner, identity):
     import hashlib
     if service.owners.resolve(**identity) != owner:
@@ -124,10 +136,13 @@ def prepare(service, owner, identity):
         raise OwnerError("Permission review already accepted; refresh status")
     if permission["contract"] not in (None, "legacy-held-v0"):
         raise OwnerError("Permission metadata is unrecognized or belongs to another profile; recover the original ownership store")
-    resources = _resources(service, owner)
-    if resources or permission["stored_mode"] == "realm" or service.owners.kind(owner, None) or service.owners.requested_kind(owner):
-        raise OwnerError("Recorded legacy Realm use: this backend cannot verify old execution has retired. "
-                         "Export work and complete review on the original runtime before switching.")
+    with service.owners.connection(readonly=True) as db:
+        intent, = db.execute("SELECT setup_intent FROM owners WHERE id=?", (owner,)).fetchone()
+    if (permission["contract"] == "legacy-held-v0" or permission["stored_mode"] == "realm"
+            or intent is not None or service.owners.kind(owner, None) is not None
+            or service.owners.requested_kind(owner) is not None or _owns_record(service, owner)):
+        raise LegacyUseError("Legacy Realm use cannot be ruled out: this backend cannot verify old execution has retired. "
+                             "Export work and complete review on the original runtime before switching.")
     target_state = {"host": "disabled", "realm": "selected"}.get(permission["stored_mode"], "unselected")
     new_mode = permission["stored_mode"] if permission["stored_mode"] is not None else "ask"
     text = (
@@ -145,7 +160,7 @@ def prepare(service, owner, identity):
              "new_mode": new_mode,
              "target_state": target_state, "kind": service.owners.kind(owner, None),
              "requested_kind": service.owners.requested_kind(owner),
-             "generation": service.owners.setup_generation(owner), "resources": _resources(service, owner),
+             "generation": service.owners.setup_generation(owner), "resources": [],
              "backend": service._permission_backend, "text": text}
     digest = hashlib.sha256(json.dumps(scope, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return {**scope, "digest": digest}
@@ -168,7 +183,8 @@ def accept_native(service, owner, identity, digest, *, provenance):
             db.execute("BEGIN IMMEDIATE")
             changed = db.execute(
                 "UPDATE owners SET execution_contract=?,permission_receipt=?,mode=? "
-                "WHERE id=? AND execution_contract IS ? AND mode IS ?",
+                "WHERE id=? AND execution_contract IS ? AND mode IS ? AND permission_receipt IS NULL "
+                "AND setup_intent IS NULL AND realm_kind IS NULL AND requested_kind IS NULL",
                 (CONTRACT, receipt, review["new_mode"], owner, review["old_contract"], review["old_mode"])).rowcount
             if changed != 1:
                 raise OwnerError("Permission review changed; review again")

@@ -158,3 +158,12 @@ def test_vm_watch_keeps_ownership_and_local_access_guards(dashboard, monkeypatch
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
         assert response.json() == {"url": "/fixture-view"}
+
+def test_permission_review_explains_cold_handoff_for_recorded_use(dashboard):
+    client, service = dashboard
+    owner = service.bind(session_id="legacy", stored_session_id="legacy")
+    service.owners.set_mode(owner, "realm")
+    response = client.post("/api/plugins/hermes-realms/realms/permissions/prepare", json={"stored_session_id": owner})
+    assert response.status_code == 409
+    assert "original runtime" in response.json()["detail"]
+    assert service.owners.permission(owner)["state"] == "legacy-pending"

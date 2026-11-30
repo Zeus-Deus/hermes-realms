@@ -3,7 +3,7 @@
 ``/realm review`` converts one earlier conversation after a native decision.
 This applies the same conversion to every held conversation whose ownership
 row and resource records show no Realm use, after one decision by the user:
-the consented plugin setup step, ``/realm review unused`` or
+``/realm review unused`` or
 ``hermes realms review unused``. Missing metadata is still not treated as
 freshness: the receipt records the decision and its scope, never ``fresh``.
 
@@ -25,11 +25,11 @@ from .permission_transition import CONTRACT
 from .realm_state import STATE_COLUMNS, permission_state, record_owners
 
 SCOPE = "no-recorded-realm-use"
-PROVENANCES = frozenset({"setup-consent", "slash-command", "cli"})
+PROVENANCES = frozenset({"slash-command", "cli"})
 TEXT = (
     "Earlier chats with no recorded Realm use run ordinary tools on their configured "
     "original backend with normal approvals, outside any Realm; a Realm stays available "
-    "as a tool. Chats that used a Realm keep their individual /realm review. No guest is "
+    "as a tool. Chats with recorded or uncertain Realm use stay held; review them on the original runtime. No guest is "
     "started, stopped, exported or deleted, no tool is replayed, and history is unchanged."
 )
 
@@ -41,7 +41,7 @@ def _read(home):
 
     path = home / "realms" / "sessions.sqlite3"
     if not os.path.lexists(path):
-        return [], {}, None
+        return [], [], None
     for attempt in range(5):
         try:
             with read_snapshot(confined(home, path)) as db:
@@ -50,7 +50,7 @@ def _read(home):
                 select = ", ".join(name if name in columns else "NULL" for name in wanted)
                 rows = [dict(zip(("id", *wanted), row))
                         for row in db.execute(f"SELECT id, {select} FROM owners ORDER BY id")]
-                aliases = {value: owner for value, owner in db.execute("SELECT value, owner FROM aliases")}
+                aliases = db.execute("SELECT value, owner FROM aliases").fetchall()
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 decision = None
                 if "review_decisions" in tables:
@@ -65,10 +65,10 @@ def _read(home):
 
 
 def _used(home, aliases):
-    owners = set()
-    for session in record_owners(home / "realms"):
-        owners.add(aliases.get(session, session))
-    return owners
+    recorded = record_owners(home / "realms")
+    # Resource records contain bare IDs, but alias uniqueness is per kind.
+    # When values collide, none of the possible owners is known to be unused.
+    return recorded | {owner for value, owner in aliases if value in recorded}
 
 
 def _valid_decision(home, raw):
@@ -91,7 +91,7 @@ def preview(home):
         if state != "legacy-pending":
             continue
         if (row["mode"] == "realm" or any(row[name] is not None for name in STATE_COLUMNS)
-                or owner in used or row["execution_contract"] not in (None, "legacy-held-v0")):
+                or owner in used or row["execution_contract"] is not None or row["permission_receipt"] is not None):
             kept.append(owner)
         else:
             eligible.append((owner, row["execution_contract"], row["mode"]))
@@ -130,7 +130,10 @@ def release(home, *, provenance, expected=None, attached=None):
     released = []
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        used = _used(home, db.execute("SELECT value, owner FROM aliases"))
         for owner, old_contract, old_mode in review["eligible"]:
+            if owner in used and owner not in skipped:
+                skipped.append(owner)
             if owner in skipped:
                 continue
             new_mode, receipt = owner_receipt(home, owner, old_contract, old_mode, review["digest"], provenance)
@@ -151,7 +154,7 @@ def release(home, *, provenance, expected=None, attached=None):
         "released": len(released), "held": held, "digest": review["digest"],
         "message": (f"Released {len(released)} earlier chats with no recorded Realm use: they run "
                     "ordinary tools on their configured backend, with a Realm available as a tool. "
-                    f"{held} chats that used a Realm still need /realm review in that chat. "
+                    f"{held} chats stay held. Review earlier Realm use with /realm review on the original runtime. "
                     "No tool was replayed and no guest was changed."),
     }
 
@@ -167,7 +170,7 @@ def adopt_on_bind(db, home, owner):
         decision = _valid_decision(home, row[0]) if row else None
         if decision is None:
             return
-        aliases = {value: target for value, target in db.execute("SELECT value, owner FROM aliases")}
+        aliases = db.execute("SELECT value, owner FROM aliases").fetchall()
         if owner in _used(home, aliases):
             return
         new_mode, receipt = owner_receipt(home, owner, None, None, decision["digest"], "remembered-decision")

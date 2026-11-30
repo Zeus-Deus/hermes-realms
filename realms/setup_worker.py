@@ -9,6 +9,13 @@ from .setup_plan import PACKAGES, confined, setup_module
 from .vm_resources import require_install_resources
 
 
+def _host_root():
+    # The plugin can live anywhere. Reuse the host that actually loaded this
+    # backend; do not infer the import root from an installed plugin's parents.
+    import hermes_constants
+    return Path(hermes_constants.__file__).resolve().parent
+
+
 def run_child(argv, *, env, timeout, lock_fd=None, privileged=False, cleanup_unit=None, cancel_path=None):
     """Retain exclusion in an independent process, never a backend thread."""
     from .setup_process import open_pidfd
@@ -17,7 +24,7 @@ def run_child(argv, *, env, timeout, lock_fd=None, privileged=False, cleanup_uni
         inherited = (owner_fd,) + (() if lock_fd is None else (lock_fd,))
         process = subprocess.Popen(
             [sys.executable, "-I", str(Path(__file__).with_name("setup_process.py")), str(owner_fd)],
-            env=dict(env), cwd=str(Path(__file__).resolve().parents[3]),
+            env=dict(env), cwd="/",
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True, pass_fds=inherited,
         )
@@ -66,7 +73,7 @@ def install_plan(plan, phase, *, lock_fd=None, cancel_path=None):
         raise ValueError("Setup configuration changed; prepare the proposal again")
     phase("install")
     # -I excludes user site/PYTHONPATH; add only the owning product checkout.
-    root = str(Path(__file__).resolve().parents[3])
+    root = str(_host_root())
     binding = str(Path(__file__).with_name("_binding.py"))
     job_id = None
     if cancel_path is not None:

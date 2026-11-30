@@ -359,8 +359,6 @@ def _launch_job(service, record, plan, lock, identity):
     try:
         if session:
             record["activation_generation"] = service.reserve_setup(owner)
-            from .setup_continuation import attach_request
-            attach_request(service, record)
         atomic_json(_path(service, record["id"]), record)
         atomic_json(confined(service.home, _root(service) / "active.json"), {"id": record["id"]})
 
@@ -410,8 +408,6 @@ def _launch_job(service, record, plan, lock, identity):
                     else:
                         # Never expose installer/SSH diagnostics or credentials.
                         current.update(state="failed", message="Realm setup failed. Check prerequisites and administrator authorization, then retry.", error="setup_failed")
-                        from .setup_continuation import retain_failed_request
-                        retain_failed_request(service, current)
                     if current.get("continuation"):
                         current["continuation"]["state"] = "invalidated"
                     atomic_json(_path(service, job_id), current)
