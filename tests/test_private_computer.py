@@ -243,6 +243,21 @@ def test_backend_attachment_readback(private_screen, monkeypatch):
     finally:
         client.close()
 
+
+def test_unreadable_route_never_sends_frame_to_aux(private_screen, pixel_endpoint, monkeypatch):
+    from hermes_cli import config
+    service, _, _, _ = private_screen
+    url, received = pixel_endpoint
+    call = register(service, model={'provider': 'custom', 'default': 'text', 'supports_vision': False},
+                    auxiliary={'vision': {'provider': 'custom', 'model': 'pixels', 'base_url': url, 'api_key': 'loopback-test'}})
+    def broken(*args, **kwargs):
+        raise ValueError('unknown screenshot route')
+    frame = runtime('private_tools').execute(service, 'realm_computer', {'action': 'capture'}, session_id='parent')
+    monkeypatch.setattr(config, 'load_config_readonly', broken)
+    result = frame.deliver()
+    assert not received
+    assert result['vision_unavailable'] and Path(result['screenshot_path']).is_file()
+
 @pytest.mark.parametrize('cache_kind', ['legacy-public', 'redirected'])
 def test_image_cache_privacy(private_screen, pixel_endpoint, cache_kind):
     service, _, _, directory = private_screen

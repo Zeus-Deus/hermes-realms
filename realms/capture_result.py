@@ -1,6 +1,8 @@
 """Private capture artifacts; Hermes, not the plugin, chooses the image route."""
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+import asyncio
+import base64
 import json
 from pathlib import Path
 import tempfile
@@ -23,6 +25,48 @@ def _cache_directory(home):
         if target.stat().st_mode & 0o077:
             raise PermissionError('Realm image cache is not private')
     return target
+
+
+def _route():
+    """Use the live turn (including /model), not only the persisted default."""
+    from agent.auxiliary_client import scoped_runtime_main
+    from agent.image_routing import decide_image_input_mode
+    from hermes_cli.config import load_config_readonly
+    from providers import routed_model_rejects_vision_tool_messages
+    config = load_config_readonly()
+    model_cfg = config.get('model', {})
+    if isinstance(model_cfg, str):
+        model_cfg = {'default': model_cfg}
+    with scoped_runtime_main(None) as live:
+        provider = (live.get('provider') or model_cfg.get('provider') or '').strip().lower()
+        model = (live.get('model') or model_cfg.get('default') or '').strip()
+        if decide_image_input_mode(provider, model, config) == 'text':
+            return 'aux'
+        if routed_model_rejects_vision_tool_messages(provider, model):
+            return 'aux'
+        if str((config.get('agent') or {}).get('image_input_mode', '')).strip().lower() == 'native':
+            # Forced native bypasses the ordinary capability test. Do not send
+            # to either model if the public API cannot attest tool-image support.
+            probe = {**config, 'agent': {'image_input_mode': 'auto'}, 'auxiliary': {}}
+            if decide_image_input_mode(provider, model, probe) != 'native':
+                return None
+        return 'native'
+
+
+def _describe(path, prompt):
+    from tools.vision_tools import vision_analyze_tool
+    def run():
+        # Same host entry point and arguments as stock computer_use. In
+        # particular do not pin a model or allow an overridden tool handler.
+        return asyncio.run(vision_analyze_tool(str(path), prompt))
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return run()
+    from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(copy_context().run, run).result()
 
 
 @dataclass(frozen=True)
@@ -57,8 +101,7 @@ class Capture:
 
     @contextmanager
     def preview(self, path: Path):
-        # Stock limits auxiliary vision to a 1456px long edge. The public tool
-        # chooses its route internally, so bound the input on both lanes.
+        # Stock limits auxiliary vision to a 1456px long edge. Keep the original for native viewing.
         if max(self.width, self.height) <= 1456:
             yield path, ''
             return
@@ -70,7 +113,7 @@ class Capture:
             temp.flush()
             yield Path(temp.name), f' Preview: {image.width}x{image.height}; scale coordinates to the original dimensions.'
 
-    def deliver(self, dispatch, *, session_id, task_id):
+    def deliver(self):
         summary = f'Private desktop: {self.width}x{self.height}.'
         meta: dict = {'width': self.width, 'height': self.height}
         if self.verified_target:
@@ -82,23 +125,24 @@ class Capture:
         if self.unchanged:
             return {**meta, 'screen_unchanged': True, 'summary': summary + ' Same pixels as the previous capture. No new visual analysis.'}
         try:
-            # dispatch_tool is public. Do not select a provider, force an aux
-            # task, or call the stock computer tool (it controls another device).
+            from tools.hosted_tool_policy import hosted_tool_refusal, host_feature_enabled
             from tools.registry import registry
             entry = registry.get_entry('vision_analyze')
-            if (not entry or not registry.is_builtin(entry) or not callable(dispatch)
-                    or registry.get_entry('vision_analyze', scope=registry.current_scope_key()) is not entry):
-                raise ValueError('Stock vision tool unavailable')
+            if (not entry or not registry.is_builtin(entry) or hosted_tool_refusal('vision_analyze')
+                    or not host_feature_enabled('media_processing')):
+                raise ValueError('Stock vision unavailable')
+            route = _route()
+            if route == 'native':
+                image = base64.b64encode(self.path.read_bytes()).decode('ascii')
+                return {'_multimodal': True, 'meta': meta,
+                        'text_summary': summary + ' If this is all you received, the pixels are not visible; do not guess.',
+                        'content': [{'type': 'text', 'text': summary},
+                                    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + image}}]}
+            if route != 'aux':
+                raise ValueError('No verified image route')
             with self.preview(self.path) as (path, note):
-                result = dispatch('vision_analyze', {
-                    'image_url': str(path), 'question': 'Describe the visible windows, controls and text. '
-                    f'Use coordinates on the original {self.width}x{self.height} screen.{note}'},
-                    session_id=session_id, task_id=task_id)
-            if isinstance(result, dict) and result.get('_multimodal') is True:
-                # Preserve native-vision resize notes and the actual image blocks.
-                text = summary + note
-                return {**result, 'meta': meta, 'text_summary': text + ' If this is all you received, the pixels are not visible; do not guess.',
-                        'content': [{'type': 'text', 'text': text}, *result['content']]}
+                result = _describe(path, 'Describe the visible windows, controls and text. '
+                                   f'Use coordinates on the original {self.width}x{self.height} screen.{note}')
             parsed = json.loads(result) if isinstance(result, str) else {}
             analysis = parsed.get('analysis')
             # v0.23.5 labels an empty provider reply as success with this

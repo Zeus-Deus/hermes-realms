@@ -202,7 +202,7 @@ def register(ctx):
                 # The frame is already fenced and saved. Do not hold private
                 # desktop/ownership locks while waiting for the vision service.
                 if isinstance(result, private.Capture):
-                    result = result.deliver(getattr(ctx, 'dispatch_tool', None), session_id=session_id, task_id=task_id)
+                    result = result.deliver()
                 # A JSON string would deliver the PNG as text, not as pixels.
                 return result if result.get('_multimodal') is True else json.dumps(result)
             except Exception as exc:
