@@ -16,7 +16,9 @@ pytestmark = pytest.mark.platforms("linux")
 @pytest.mark.parametrize("state", ["cold", "stopped"])
 @pytest.mark.parametrize("transition", ["none", "config", "handback", "provider", "manager-config"])
 def test_prerequisites_cannot_authorize_stale_start(tmp_path, monkeypatch, kind, state, transition):
-    from hermes_cli.session_execution import SessionExecutionContext, SessionExecutionError
+    from realms_test_paths import runtime
+    SessionExecutionContext = runtime("target_contexts").PrivateLaunch
+    SessionExecutionError = runtime("target_contexts").SessionExecutionError
     home = tmp_path / "profile"
     monkeypatch.setenv("HERMES_HOME", str(home))
     load = runpy.run_path(str(PLUGIN_ROOT / "realms/_binding.py"))["load_runtime"]
@@ -87,7 +89,9 @@ def test_prerequisites_cannot_authorize_stale_start(tmp_path, monkeypatch, kind,
 @pytest.mark.parametrize("transition", ["none", "config", "handback"])
 def test_real_vm_restart_admission_after_resource_preparation(owned, monkeypatch, transition):
     from test_realms_vm_retention import fresh, load
-    from hermes_cli.session_execution import SessionExecutionContext, SessionExecutionError
+    from realms_test_paths import runtime
+    SessionExecutionContext = runtime("target_contexts").PrivateLaunch
+    SessionExecutionError = runtime("target_contexts").SessionExecutionError
     manager, _, compute = owned
     fresh(owned, monkeypatch, start=False)
     monkeypatch.setenv("HERMES_HOME", str(manager.home))

@@ -590,7 +590,7 @@ class RealmIntegration:
         """Explicit named-target commands retain the canonical terminal policy."""
         from .target_contexts import context_for, _access_epoch
         from .host_guard import host_escape
-        from hermes_cli.session_execution import SessionExecutionError
+        from .target_contexts import SessionExecutionError
         owner = self.bind(session_id=session_id, task_id=task_id)
         if self.kind(owner) == "realm" and (reason := host_escape(command)):
             raise SessionExecutionError(reason)

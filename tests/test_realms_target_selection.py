@@ -12,7 +12,9 @@ ROOT = HERMES_ROOT
 
 @pytest.fixture
 def selected_service(tmp_path, monkeypatch):
-    from hermes_cli.session_execution import SessionExecutionContext, ComputerUseLaunchContext
+    from realms_test_paths import runtime
+    SessionExecutionContext = runtime("target_contexts").PrivateLaunch
+    ComputerUseLaunchContext = runtime("target_contexts").DriverLaunch
     home = tmp_path / "profile"
     monkeypatch.setenv("HERMES_HOME", str(home))
     load = runpy.run_path(str(PLUGIN_ROOT / "realms/_binding.py"))["load_runtime"]
@@ -35,11 +37,7 @@ def selected_service(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "_valid", lambda *_: True)
     monkeypatch.setattr(service, "_vm_valid", lambda *_: True)
     def builder(s, o, r, purpose):
-        access = lambda: contexts._access_epoch(s, o, r["id"])
-        return SessionExecutionContext(
-            command_prefix=("/usr/bin/env",), backend_cwd=str(tmp_path),
-            terminal_access_epoch=access if purpose == "terminal" else None,
-            computer_use=ComputerUseLaunchContext(private_daemon=True, access_epoch=access) if purpose == "cua" else None)
+        return SessionExecutionContext(command_prefix=("/usr/bin/env",), backend_cwd=str(tmp_path))
     monkeypatch.setitem(contexts._BUILDERS, "realm", builder)
     monkeypatch.setitem(contexts._BUILDERS, "omarchy-vm", builder)
     authority = load("bridge").get_profile_viewer(home).authority
@@ -52,7 +50,8 @@ def selected_service(tmp_path, monkeypatch):
 @pytest.mark.parametrize("state", ["cold", "live", "stopped", "vm-cold", "vm-live"])
 @pytest.mark.parametrize("transition", ["none", "stop", "disable", "kind", "handback", "replacement", "profile", "owner"])
 def test_selection_never_provisions_or_revives_stale_authority(selected_service, monkeypatch, purpose, state, transition):
-    from hermes_cli.session_execution import SessionExecutionError
+    from realms_test_paths import runtime
+    SessionExecutionError = runtime("target_contexts").SessionExecutionError
     service, owner, starts, record, persist, authority = selected_service
     if state.startswith("vm-"):
         service.owners.set_kind(owner, "omarchy-vm")
@@ -111,7 +110,8 @@ def test_parallel_subagents_cold_selecting_the_session_realm_share_its_start(sel
     """Two subagents that both need the not-yet-started session Realm must end up in
     the same one: the later one uses its sibling's start instead of refusing it as a
     replacement. A record appearing any other way is still refused."""
-    from hermes_cli.session_execution import SessionExecutionError
+    from realms_test_paths import runtime
+    SessionExecutionError = runtime("target_contexts").SessionExecutionError
     service, owner, starts, record, persist, authority = selected_service
     service.bind(session_origin="fresh", session_id="child", task_id="child-task", parent_session_id="parent")
     first = service.select_terminal_target(command="printf a", session_id="parent", task_id="task")

@@ -13,6 +13,11 @@ _ISOLATED_CHILD_ROOT = Path.cwd() if (Path.cwd() / "hermes_cli").is_dir() else P
 HERMES_ROOT = Path(os.environ.get("HERMES_AGENT_DIR") or _ISOLATED_CHILD_ROOT).expanduser().resolve()
 
 
+def runtime(module):
+    import runpy
+    return runpy.run_path(str(PLUGIN_ROOT / "realms/_binding.py"))["load_runtime"](module)
+
+
 def install_user_plugin(home):
     """Install this checkout into ``home`` the way ``hermes plugins install`` does: a user plugin."""
     target = Path(home) / "plugins" / "hermes-realms"

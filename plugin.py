@@ -84,12 +84,13 @@ def _register_degraded(ctx, exc):
         middleware, respond = degraded.middleware, degraded.respond
     except Exception:
         # Not even the store reader loads: nobody can be told apart.
+        cause = str(exc) or type(exc).__name__
         def middleware(*args, **identity):
             return respond()
 
         def respond(*args, **identity):
             return json.dumps({
-                "error": "Realm permission storage is unavailable. Execution is paused; recover the original ownership store and reopen this backend. No guest was changed. Realms could not load: " + (str(exc) or type(exc).__name__) + ".",
+                "error": "Realm permission storage is unavailable. Execution is paused; recover the original ownership store and reopen this backend. No guest was changed. Realms could not load: " + cause + ".",
                 "error_code": "realms_store_unavailable",
             })
     ctx.register_middleware("tool_execution", middleware)
@@ -106,6 +107,7 @@ def register(ctx):
             if not callable(getattr(ctx, method, None)):
                 raise RuntimeError("Missing plugin capability: " + method)
         cli = _load_runtime("cli")
+        private = _load_runtime("private_tools")
         status_text = _load_runtime("status_text")
         service = get_integration(get_hermes_home())
     except Exception as exc:
@@ -158,9 +160,21 @@ def register(ctx):
                 return callback(**kw)
         return scoped
 
+    def private_handler(name):
+        def handle(args, *, session_id=None, task_id=None):
+            try:
+                if not active or Path(get_hermes_home()).resolve() != service.home:
+                    raise PermissionError("Realm profile unavailable")
+                return json.dumps(private.execute(service, name, args, session_id=session_id, task_id=task_id))
+            except Exception as exc:
+                return json.dumps({"error": str(exc) or "Private operation failed. No host fallback."})
+        return handle
+
     try:
         ctx.register_cli_command("realms", "Manage private desktops", cli.configure_parser, cli.run)
         ctx.register_tool("realm", "realms", SCHEMA, tool, check_fn=lambda: sys.platform == "linux")
+        for name, schema in private.SCHEMAS.items():
+            ctx.register_tool(name, "realms", schema, private_handler(name), check_fn=lambda: sys.platform == "linux")
         ctx.register_command("realm", command, description="Manage this chat's private desktop; /realm status")
         ctx.register_hook("on_session_open", lifecycle(lambda session_id, reason, **kw:
                           service.bind(session_id=session_id, stored_session_id=session_id,

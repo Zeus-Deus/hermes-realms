@@ -8,7 +8,8 @@ pytestmark = pytest.mark.platforms("linux")
 
 
 def test_cancel_at_final_admission_retains_clone_and_allows_new_operation(owned, monkeypatch):
-    from hermes_cli.session_execution import SessionExecutionContext
+    from realms_test_paths import runtime
+    SessionExecutionContext = runtime("target_contexts").PrivateLaunch
     manager, _, compute = owned
     fresh(owned, monkeypatch, start=False)
     monkeypatch.setenv('HERMES_HOME', str(manager.home))

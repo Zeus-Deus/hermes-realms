@@ -27,12 +27,12 @@ def test_guard_and_private_tool_lifetime(tmp_path, monkeypatch):
                        ("computer_use", {"action": "capture"})]:
         result = json.loads(handle_function_call(name, args, session_id="chat"))
         assert result["error_code"] == "realms_private_tool_required", result
-    for name in ("realm",):
+    for name in ("realm", "realm_terminal", "realm_computer"):
         assert registry.get_entry(name) is not None
     config.write_text("plugins:\n  enabled: []\n  disabled: [hermes-realms]\n")
     for absent in (False, True):
         if absent:
             target.unlink()
         discover_plugins(force=True)
-        for name in ("realm",):
+        for name in ("realm", "realm_terminal", "realm_computer"):
             assert registry.get_entry(name) is None

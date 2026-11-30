@@ -16,7 +16,9 @@ pytestmark = pytest.mark.platforms("linux")
 @pytest.mark.parametrize('state', ['cold', 'stopped'])
 @pytest.mark.parametrize('transition', ['none', 'config', 'provider'])
 def test_real_vm_late_prelaunch_authority(owned, monkeypatch, state, transition):
-    from hermes_cli.session_execution import SessionExecutionContext, SessionExecutionError
+    from realms_test_paths import runtime
+    SessionExecutionContext = runtime("target_contexts").PrivateLaunch
+    SessionExecutionError = runtime("target_contexts").SessionExecutionError
     from tools.terminal_targets import register_terminal_target_resolver, select_terminal_target
     manager, _, compute = owned
     fresh(owned, monkeypatch, start=False)
@@ -115,7 +117,8 @@ def test_readonly_store_never_creates_wal_sidecars(tmp_path, monkeypatch, kind):
 
 @pytest.mark.parametrize('transition', ['none', 'config', 'provider'])
 def test_real_regular_late_prelaunch_authority(tmp_path, monkeypatch, transition):
-    from hermes_cli.session_execution import SessionExecutionError
+    from realms_test_paths import runtime
+    SessionExecutionError = runtime("target_contexts").SessionExecutionError
     from tools.terminal_targets import register_terminal_target_resolver, select_terminal_target
     home = tmp_path / 'profile'
     monkeypatch.setenv('HERMES_HOME', str(home))
@@ -162,7 +165,8 @@ def test_real_regular_late_prelaunch_authority(tmp_path, monkeypatch, transition
 
 @pytest.mark.parametrize('transition', ['none', 'config', 'provider'])
 def test_real_regular_refusal_retains_and_retries(tmp_path, monkeypatch, transition):
-    from hermes_cli.session_execution import SessionExecutionError
+    from realms_test_paths import runtime
+    SessionExecutionError = runtime("target_contexts").SessionExecutionError
     from tools.terminal_targets import register_terminal_target_resolver, select_terminal_target
     home = tmp_path / 'profile'
     monkeypatch.setenv('HERMES_HOME', str(home))

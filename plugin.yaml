@@ -12,6 +12,8 @@ python_dependencies:
   - "PyYAML>=6,<7"
 provides_tools:
   - realm
+  - realm_terminal
+  - realm_computer
 provides_hooks:
   - on_session_open
   - post_compaction

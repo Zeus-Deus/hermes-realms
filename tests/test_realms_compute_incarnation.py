@@ -11,7 +11,8 @@ PLUGIN = PLUGIN_ROOT
 
 @pytest.fixture
 def vm_target(tmp_path, monkeypatch):
-    from hermes_cli.session_execution import SessionExecutionContext
+    from realms_test_paths import runtime
+    SessionExecutionContext = runtime("target_contexts").PrivateLaunch
 
     home = tmp_path / "profile"
     monkeypatch.setenv("HERMES_HOME", str(home))
@@ -43,7 +44,8 @@ def vm_target(tmp_path, monkeypatch):
 @pytest.mark.parametrize("purpose", ["terminal", "cua"])
 @pytest.mark.parametrize("changed", ["compute_generation", "invocation_id"])
 def test_old_vm_lease_refuses_changed_compute(vm_target, purpose, changed):
-    from hermes_cli.session_execution import SessionExecutionError
+    from realms_test_paths import runtime
+    SessionExecutionError = runtime("target_contexts").SessionExecutionError
 
     service, contexts, owner, current = vm_target
     old = contexts.context_for(service, owner, purpose)
@@ -56,7 +58,8 @@ def test_old_vm_lease_refuses_changed_compute(vm_target, purpose, changed):
 @pytest.mark.platforms("linux")
 @pytest.mark.parametrize("purpose", ["terminal", "cua"])
 def test_explicit_vm_resolution_replaces_compute_lease(vm_target, purpose):
-    from hermes_cli.session_execution import SessionExecutionError
+    from realms_test_paths import runtime
+    SessionExecutionError = runtime("target_contexts").SessionExecutionError
 
     service, contexts, owner, current = vm_target
     old = contexts.context_for(service, owner, purpose)

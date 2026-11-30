@@ -16,7 +16,8 @@ def snapshot(root):
 
 @pytest.mark.parametrize("state", ["initial", "current", "missing", "corrupt", "legacy", "symlink"])
 def test_cold_selection_reads_store_and_defers_creation(tmp_path, monkeypatch, state):
-    from hermes_cli.session_execution import SessionExecutionContext
+    from realms_test_paths import runtime
+    SessionExecutionContext = runtime("target_contexts").PrivateLaunch
     home = tmp_path / "profile"
     monkeypatch.setenv("HERMES_HOME", str(home))
     load = runpy.run_path(str(PLUGIN_ROOT / "realms/_binding.py"))["load_runtime"]

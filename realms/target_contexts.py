@@ -1,14 +1,48 @@
 """Target-only execution leases: ordinary conversation aliases never point here."""
-import hashlib
-import sqlite3
+from dataclasses import dataclass, field
 from pathlib import Path
+import sqlite3
 import sys
+from typing import Callable
 
-from hermes_cli.session_execution import (
-    ComputerUseLaunchContext, SessionExecutionContext, SessionExecutionError,
-    register_session_execution_context, remove_session_execution_context,
-    resolve_session_execution_context,
-)
+
+class SessionExecutionError(RuntimeError):
+    """This private selection no longer authorizes an operation."""
+
+
+@dataclass(frozen=True)
+class DriverLaunch:
+    driver_command: str
+    runtime_dir: str
+    session_name: str
+    no_overlay: bool
+    theme: str = ""
+    desktop_attestor: Callable | None = None
+
+
+@dataclass(frozen=True)
+class PrivateLaunch:
+    command_prefix: tuple = ()
+    env_set: dict = field(default_factory=dict)
+    backend_cwd: str | None = None
+    computer_use: DriverLaunch | None = None
+    validate: Callable = lambda: True
+
+
+@dataclass
+class Lease:
+    context: PrivateLaunch
+    revoked: bool = False
+
+    def check(self):
+        if self.revoked or not self.context.validate():
+            raise SessionExecutionError("Private compute changed or was revoked")
+
+
+@dataclass(frozen=True)
+class TargetSelection:
+    realize: Callable
+    check: Callable
 
 
 def compute_identity(record):
@@ -21,7 +55,7 @@ def release_targets(service, owner, *, purpose=None):
     for key, value in list(service._target_contexts.items()):
         if key[0] == owner and (purpose is None or key[2] == purpose):
             service._target_contexts.pop(key)
-            remove_session_execution_context(value[2].session_id)
+            value[2].revoked = True
 
 
 def _access_epoch(service, owner, realm_id):
@@ -53,40 +87,33 @@ def _regular_context(service, owner, record, purpose):
         setup = setup_status(driver_executable=service.driver_executable)
         if not setup["ready"]:
             raise SetupError(setup["message"])
-        launch = ComputerUseLaunchContext(
+        launch = DriverLaunch(
             driver_command=create_driver_launcher(service.manager, record["id"], service.driver_executable),
-            private_daemon=True, desktop_only=True, runtime_dir=record["runtime_dir"],
+            runtime_dir=record["runtime_dir"],
             no_overlay=not record["overlay"], session_name=record["id"], theme=record["cursor_theme"],
-            access_epoch=lambda: _access_epoch(service, owner, record["id"]),
         )
-    return SessionExecutionContext(
-        env_set=env, env_unset=HOST_ENV_KEYS - env.keys(), command_prefix=prefix,
+    return PrivateLaunch(
+        env_set=env, command_prefix=prefix,
         computer_use=launch, backend_cwd=env.get("HOME"),
         validate=lambda: service._valid(record, owner),
-        terminal_access_epoch=(lambda: _access_epoch(service, owner, record["id"])) if purpose == "terminal" else None,
     )
 
 
 def _vm_context(service, owner, record, purpose):
     from .integration import HOST_ENV_KEYS
     launch = None
-    values = {"env_unset": HOST_ENV_KEYS, "validate": lambda: service._vm_valid(record, owner)}
+    values = {"validate": lambda: service._vm_valid(record, owner)}
     if purpose == "cua":
         from .vm_cua import create_vm_driver_launcher, vm_desktop_attestor
-        launch = ComputerUseLaunchContext(
+        launch = DriverLaunch(
             driver_command=create_vm_driver_launcher(service.vm, record["id"], service.driver_executable),
-            private_daemon=True, desktop_only=True, runtime_dir=record["runtime_dir"],
+            runtime_dir=record["runtime_dir"],
             no_overlay=True, session_name=record["id"],
             desktop_attestor=vm_desktop_attestor(service.vm, record["id"]),
-            access_epoch=lambda: _access_epoch(service, owner, record["id"]),
         )
     else:
-        from .vm_launch import GUEST_TEMP_DIR, guest_shell_init
-        values.update(command_prefix=service.vm.command_prefix(record["id"]),
-                      backend_cwd=service.vm.guest_home(record["id"]),
-                      backend_temp_dir=GUEST_TEMP_DIR, backend_shell_init=guest_shell_init(),
-                      terminal_access_epoch=lambda: _access_epoch(service, owner, record["id"]))
-    return SessionExecutionContext(computer_use=launch, **values)
+        values.update(command_prefix=service.vm.command_prefix(record["id"]))
+    return PrivateLaunch(computer_use=launch, **values)
 
 
 _BUILDERS = {"realm": _regular_context, "omarchy-vm": _vm_context}
@@ -96,7 +123,7 @@ def context_for(service, owner, purpose, *, selected=None, record=None):
     from hermes_constants import get_hermes_home
     if get_hermes_home().resolve() != service.home:
         raise SessionExecutionError("Realm target belongs to another profile")
-    if purpose not in ("cua", "terminal"):
+    if purpose not in ("cua", "terminal", "capture"):
         raise ValueError("Unknown Realm execution purpose")
     if service._unloaded or service.owners.mode(owner, service.manager.config.default_mode) != "realm":
         raise SessionExecutionError("Realm use is disabled for this conversation; normal tools remain available")
@@ -130,12 +157,9 @@ def context_for(service, owner, purpose, *, selected=None, record=None):
             current[2].check()
             return current[2]
         if current:
-            remove_session_execution_context(current[2].session_id)
+            current[2].revoked = True
         context = _BUILDERS[kind](service, owner, record, purpose)
-        owner_key = hashlib.sha256(owner.encode()).hexdigest()[:16]
-        identity = f"realm-target:{purpose}:{record['id']}:{owner_key}"
-        register_session_execution_context(identity, context)
-        lease = resolve_session_execution_context(session_id=identity)
+        lease = Lease(context)
         service._target_contexts[key] = (record["id"], incarnation, lease)
         return lease
 
@@ -163,7 +187,6 @@ def select_for(service, purpose, *, session_id, task_id=None, command=None):
     workspace. A selected live incarnation is never restarted or substituted.
     """
     from hermes_constants import get_hermes_home
-    from hermes_cli.session_execution import TargetSelection
     from .config import Config
     from .permission_transition import require_optional
     from .host_guard import host_escape

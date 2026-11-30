@@ -12,7 +12,8 @@ pytestmark = pytest.mark.platforms("linux")
 @pytest.mark.parametrize('state', ['cold', 'stopped'])
 @pytest.mark.parametrize('transition', ['none', 'config', 'manager', 'provider', 'control'])
 def test_final_helper_admission(owned, monkeypatch, stage, state, transition):
-    from hermes_cli.session_execution import SessionExecutionError
+    from realms_test_paths import runtime
+    SessionExecutionError = runtime("target_contexts").SessionExecutionError
     from tools.terminal_targets import register_terminal_target_resolver, select_terminal_target
     manager, _, _ = owned
     fresh(owned, monkeypatch, start=False)
