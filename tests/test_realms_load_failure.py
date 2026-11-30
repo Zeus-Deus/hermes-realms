@@ -197,6 +197,18 @@ def test_broken_guard_checks_original_arguments_and_all_record_aliases(tmp_path,
         assert check('computer_use', owner, {})['error_code'] == 'realms_load_failed'
     assert not effects
 
+def test_degraded_guard_does_not_restore_conflicted_or_delegated_authority(tmp_path, monkeypatch):
+    home = _profile(tmp_path, monkeypatch, store=_realm_sessions)
+    store = integration.OwnershipStore(home)
+    store.bind(session_id='kid', parent_session_id='plain')
+    store.bind(session_id='uncertain', session_origin='fresh')
+    store.quarantine('uncertain')
+    guard = load('degraded').Degraded(home, RuntimeError('unavailable')).middleware
+    for sid in ('kid', 'uncertain'):
+        result = guard(tool_name='computer_use', args={}, session_id=sid, next_call=lambda _: 'ran')
+        assert result != 'ran' and json.loads(result)['error_code'] == 'realms_load_failed'
+
+
 def test_degraded_guard_survives_unavailable_diagnostic_surfaces(tmp_path, monkeypatch):
     from types import SimpleNamespace
     home = _profile(tmp_path, monkeypatch, store=_realm_sessions)

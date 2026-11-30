@@ -81,6 +81,12 @@ class Degraded:
             for owner, mode, contract, receipt in db.execute(f"SELECT id, mode, {select} FROM owners"):
                 if permission_state(self.home, owner, contract, mode, receipt) == "legacy-pending":
                     owners.add(owner)
+            tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            # This backend cannot attest any live child grant. Quarantined
+            # identities must stay paused even if their owner had no Realm.
+            for table in ('delegated', 'delegation_conflicts'):
+                if table in tables:
+                    owners.update(sid for sid, in db.execute(f'SELECT session_id FROM {table}'))
             aliases = {(kind, value): owner for kind, value, owner in db.execute("SELECT kind,value,owner FROM aliases")}
         owners.update(owner for (_, value), owner in aliases.items() if value in record_ids)
         return aliases, owners
