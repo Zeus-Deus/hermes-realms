@@ -132,7 +132,7 @@ function Controls({ ctx, session, owner }) {
     const command = probe.package_command;
     return jsxs2("div", { children: [
       jsx2("span", { children: `${kind} not ready · ${vm ? "hermes realms vm doctor" : "hermes realms doctor"}` }),
-      vm && jsx2("span", { children: " · Optional signed base: about 6.5 GB to download plus disk space; allow several minutes." }),
+      vm && jsx2("span", { children: " · Optional signed base: about 6.5 GB to download plus a virtual disk (40G by default); allow 15–30 minutes or longer." }),
       command && jsxs2("span", { children: [
         " · Administrator: ",
         jsx2("code", { children: command }),

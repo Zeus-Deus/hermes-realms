@@ -52,7 +52,7 @@ function Controls({ ctx, session, owner }) {
     const command = probe.package_command;
     return jsxs('div', { children: [
       jsx('span', { children: `${kind} not ready · ${vm ? 'hermes realms vm doctor' : 'hermes realms doctor'}` }),
-      vm && jsx('span', { children: ' · Optional signed base: about 6.5 GB to download plus disk space; allow several minutes.' }),
+      vm && jsx('span', { children: ' · Optional signed base: about 6.5 GB to download plus a virtual disk (40G by default); allow 15–30 minutes or longer.' }),
       command && jsxs('span', { children: [' · Administrator: ', jsx('code', { children: command }),
         jsx(Button, { size: 'micro', variant: 'ghost', onClick: async () => {
           try { if (active()) await navigator.clipboard.writeText(command); }

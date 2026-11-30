@@ -57,3 +57,29 @@ def test_doctor_names_optional_vm_before_use(tmp_path, capsys):
 def test_unready_before_request_in_optional_footer():
     item = runtime('footer').describe({'requested': False, 'mode': 'host', 'vm_setup': {'ready':False}, 'setup': {'ready':False}})
     assert 'hermes realms setup' in item['label'] and 'Omarchy' in item['label'] and not item['actions']
+
+
+def test_vm_install_reports_live_download_bytes(tmp_path, monkeypatch):
+    prep = runtime('preparation')
+    from types import SimpleNamespace
+    installed = False
+    updates = []
+    observed = Event()
+    def install(**kwargs):
+        nonlocal installed
+        iso = tmp_path / 'iso'
+        iso.mkdir()
+        (iso / 'omarchy-4.1.0.iso.part').write_bytes(b'x' * 4096)
+        assert observed.wait(1), updates
+        installed = True
+    def progress(line):
+        updates.append(line)
+        if '4096 bytes' in line:
+            observed.set()
+    monkeypatch.setattr(prep, 'PROGRESS_INTERVAL', .01, raising=False)
+    monkeypatch.setattr(prep, 'Manager', lambda _: SimpleNamespace(doctor=lambda: {
+        'ok': True, 'driver_ready': True, 'package_guidance': {'command': None, 'missing': []}}))
+    monkeypatch.setattr(prep, 'VmManager', lambda _: SimpleNamespace(data=tmp_path, install_base=install,
+        doctor=lambda: {'ok': installed, 'base_install_ready': not installed}))
+    prep.prepare(tmp_path, True, progress)
+    assert updates[-1] == 'Ready'

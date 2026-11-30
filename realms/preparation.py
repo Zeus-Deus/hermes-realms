@@ -1,14 +1,49 @@
 """Explicit, profile-local setup. Never install packages or activate a conversation."""
 from contextlib import contextmanager
-from threading import Thread
+from threading import Event, Thread
 from types import SimpleNamespace
+import stat
 import subprocess
+import time
 
 from . import install_driver, setup_flow
 from .config import effective_home
 from .manager import Manager
 from .prerequisites import manual_step
+from .setup_plan import confined
 from .vm_manager import VmManager
+
+PROGRESS_INTERVAL = 5
+
+
+@contextmanager
+def base_progress(home, data, progress):
+    """Report observed download sizes, never pretend a timer measures completion."""
+    stopped = Event()
+    started = time.monotonic()
+
+    def observe():
+        while not stopped.wait(PROGRESS_INTERVAL):
+            message = 'Preparing signed Omarchy base'
+            try:
+                sizes = []
+                for path in confined(home, data / 'iso').glob('omarchy-*.iso.part'):
+                    info = path.lstat()
+                    if stat.S_ISREG(info.st_mode):
+                        sizes.append(info.st_size)
+                if sizes:
+                    message += f'; partial ISO files: {sum(sizes)} bytes on disk'
+            except (OSError, ValueError):
+                pass  # The installer, not this optional observer, owns the outcome.
+            progress(f'{message} ({int(time.monotonic() - started)} s elapsed)')
+
+    thread = Thread(target=observe, name='realms-base-progress', daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        thread.join()
 
 
 @contextmanager
@@ -39,8 +74,9 @@ def prepare(home, vm, progress, *, stdout=None):
         manager = VmManager(home)
         report = manager.doctor()
         if report['base_install_ready']:
-            progress('Downloading and verifying the signed ISO, then building the Omarchy base (several minutes)')
-            manager.install_base(stdout=stdout)
+            progress('Downloading and verifying the signed ISO, then building the Omarchy base (allow 15–30 minutes or longer)')
+            with base_progress(home, manager.data, progress):
+                manager.install_base(stdout=stdout)
             report = manager.doctor()
         if not report['ok']:
             missing.append('; '.join(report['missing']) + '. ' + manual_step(report['package_guidance']))

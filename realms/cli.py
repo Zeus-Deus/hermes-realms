@@ -24,7 +24,7 @@ def configure_parser(parser):
     for name in ("stop", "env"):
         commands.add_parser(name).add_argument("id")
     commands.add_parser("setup", help="Prepare this profile without installing system packages").add_argument(
-        "--vm", action="store_true", help="Also build the optional signed Omarchy base (~6.5 GB download; allow several minutes)")
+        "--vm", action="store_true", help="Also build the optional signed Omarchy base (~6.5 GB download plus a virtual disk; allow 15–30 minutes or longer)")
     commands.add_parser("doctor").add_argument("id", nargs="?")
     for name, argument in (("shot", "path"), ("resize", "size")):
         command = commands.add_parser(name)
