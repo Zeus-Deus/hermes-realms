@@ -371,24 +371,8 @@ class Manager:
         from .config import driver_path
         from .install_driver import execution_verified
 
-        tools = {
-            name: shutil.which(name)
-            for name in (
-                "labwc",
-                "setpriv",
-                "wayvnc",
-                "wlr-randr",
-                "grim",
-                "dbus-daemon",
-                "gdbus",
-                "Xwayland",
-                "systemd-run",
-                "systemd-inhibit",
-                "bwrap",
-            )
-        }
-        for path in ("/usr/lib/at-spi-bus-launcher", "/usr/lib/at-spi2-registryd"):
-            tools[Path(path).name] = path if os.access(path, os.X_OK) else None
+        from .prerequisites import native_tools, package_guidance
+        tools = native_tools()
         try:
             user_manager = scope_info("basic.target").get("ActiveState") == "active"
         except (RealmError, OSError, subprocess.SubprocessError):
@@ -400,6 +384,7 @@ class Manager:
             "platform": sys.platform,
             "tools": tools,
             "systemd_user": user_manager,
+            "package_guidance": package_guidance(name for name, path in tools.items() if not path),
             "security_boundary": "GUI separation and owned process lifecycle; not a hostile-code sandbox",
         }
         if realm_id is not None:

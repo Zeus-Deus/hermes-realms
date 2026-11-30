@@ -13,16 +13,12 @@ Enabling the plugin makes these capabilities available; ordinary coding does not
 
 Requires **official Hermes Agent >= 0.23.5**, with no patch. The same plugin uses the same public APIs on builds that also contain PR 104567. Use a Linux x86-64 backend for the pinned driver. Inspect the intended connection and profile; `hermes -p NAME ...` selects a named profile. Before restarting a backend with older active Realms, read [legacy upgrade safety](safety.md#legacy-upgrade-safety).
 
-Install the plugin through the normal plugin manager and enable `hermes-realms` for the profile. Restart that backend and use a new chat for fresh tool discovery. In Desktop, enable **Settings → Plugins → Realms** separately. Neither enablement nor opening the settings page installs system packages, approves a tool operation or converts old permissions.
-
-```sh
-hermes plugins enable hermes-realms
-hermes realms --help
-hermes realms doctor
-hermes realms install-driver
-hermes realms vm doctor
-hermes realms vm install
-```
+1. Run `hermes plugins install Zeus-Deus/hermes-realms` in the owning profile. If backend plugin loading is disabled for Realms, run `hermes plugins enable hermes-realms` and restart that backend after checking the legacy safety notes above.
+2. Run `hermes realms doctor`. It checks this backend, not the machine displaying the chat.
+3. Ask the backend administrator to run the exact `package_guidance.command` **only if doctor prints one**. For example, missing Xwayland and Bubblewrap produce `pacman -S --needed bubblewrap xorg-xwayland` on Arch/Omarchy or `apt-get install bubblewrap xwayland` on Debian/Ubuntu. Other distributions get a list of tools and package families to look up in their package manager. Distro package names are guidance, not a promise that a given release ships compatible tools, helper paths, or firmware. Realms never executes these package commands. A missing user manager, KVM permission or driver is not a package name.
+4. As your normal user, run `hermes realms install-driver`, then `hermes realms doctor` again.
+5. Optional: for the Omarchy VM, run `hermes realms vm doctor`, address its host requirements, and run `hermes realms vm install` (or `hermes realms vm install --version X.Y.Z` for an exact stable release).
+6. In Desktop, enable **Settings → Plugins → Realms** separately on the intended connection. Open a new chat for fresh tool discovery. Enabling the plugin does not change approvals or convert old permissions.
 
 Install only the prerequisites for the kind you need. A regular Realm needs labwc, setpriv, Xwayland, WayVNC, grim, wlr-randr, bubblewrap, D-Bus/AT-SPI, a working systemd user manager and a compatible renderer. `install-driver` checks the pinned release before installing it under the selected profile’s `plugin-data/hermes-realms/bin/`; an approved local archive can be supplied with `--archive`. For the VM, verify KVM, QEMU, firmware, SSH and storage before the separate base install. See [Omarchy VM](vm.md). Re-run doctor and request the original operation again. Setup never replays a command or input, and driver readiness alone does not prove an application works.
 

@@ -4,6 +4,17 @@ Realms is an optional Hermes plugin that gives an agent a private Linux desktop 
 
 Requires official Hermes Agent **0.23.5 or later**. No host patch or custom Desktop build is required. Native compositor and VM acceptance is separate from plugin compatibility; see [setup](docs/setup.md).
 
+## Quick start
+
+On the Linux backend that owns your chats, in the intended Hermes profile:
+
+1. Install the plugin: `hermes plugins install Zeus-Deus/hermes-realms`.
+2. Check the regular desktop prerequisites: `hermes realms doctor`.
+3. If packages are missing, have the backend administrator run the exact `package_guidance.command` printed by doctor. On other distributions, doctor lists the missing tools and packages instead. Realms does not run the command.
+4. Install the verified driver as your normal user: `hermes realms install-driver`. Re-run `hermes realms doctor`.
+5. **Optional, Omarchy VM only:** run `hermes realms vm doctor`, address its prerequisites, then `hermes realms vm install`. The installer selects the newest stable release with both an ISO and a signature. To choose a release, use `hermes realms vm install --version 4.0.3` instead.
+6. In Desktop, enable **Settings → Plugins → Realms** on that connection and open a new chat. See [setup](docs/setup.md) for backend enablement and existing profiles.
+
 ## Two kinds
 
 | Kind | What it is | Use it when |
@@ -32,10 +43,6 @@ Manual controls, if you want them:
 | `hermes realms view [ID]` | Print a private link to a running Realm's or VM's live screen, view-only. Works over SSH (it prints the `ssh -L` command) or `--tailnet`. See [From a terminal](docs/user-guide.md#from-a-terminal). |
 | Desktop composer | Status, select either kind, Disable, Stop and local Watch in the system browser for the focused chat. |
 | `hermes realms delete` / `hermes realms vm delete` | Interactive administrative deletion of a verified stopped workspace. See [Delete](docs/safety.md#explicit-administrative-delete). |
-
-## Install
-
-Enable `hermes-realms` in the intended backend profile. Restart that backend after checking the [legacy safety notes](docs/safety.md#legacy-upgrade-safety). In Desktop, enable **Settings → Plugins → Realms** separately. Opening Settings does not install a driver or change permissions. See [manual preparation and differences from PR 104567](docs/setup.md).
 
 ## Upgrading an existing profile
 

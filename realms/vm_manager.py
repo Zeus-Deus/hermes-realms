@@ -52,7 +52,7 @@ UPSTREAM_SHA256 = "19a51517c2713e033b2f703bfa387a79a9880c1c7a918e327e1327cfde47c
 # The vendored copy *with* those patches applied. Pinned in code rather than in
 # a file beside the script: a checksum an attacker can rewrite pins nothing.
 # Includes the synchronous installer-owned setup-stage hook.
-VENDORED_SHA256 = "51a412e77243e8a7a24e1a3d316fc18160d233d64c6b2605f086b8611abeb015"
+VENDORED_SHA256 = "2b542983df1a4dd4f7820659667320fd7822e62dcf0446798cc32bba4442227b"
 
 # Ports the per-session guests forward SSH on, loopback only. A realm picks the
 # first free one and records it; a collision fails the launch rather than
@@ -347,8 +347,10 @@ class VmManager:
                 raise VmError(str(exc)) from exc
             if iso is not None:
                 raise VmError("An explicit release cannot be combined with a local ISO")
-            if self.config.vm.omarchy_vm_path:
-                raise VmError("An explicit release requires the pinned vendored installer, not a custom installer")
+        if self.config.vm.omarchy_vm_path:
+            raise VmError("Installing a signed base requires the pinned vendored installer, not a custom installer")
+        if iso is not None and not str(iso):
+            raise VmError("Expected a non-empty local ISO path")
         from .setup_plan import confined
         from .setup_process import vm_lifetime
         generation = generation or uuid.uuid4().hex
@@ -393,9 +395,13 @@ class VmManager:
                 raise VmError("base installer did not produce a disk")
             if update:
                 sync_assets(staging)
+            selected_iso = f"omarchy-{release}.iso" if release is not None else None
+            source = staging / "installed-iso"
+            if source.is_file():
+                selected_iso = source.read_text().removesuffix("\n")
             atomic_json(staging / "base.json", {
                 "built_at": time.time(),
-                "iso": f"omarchy-{release}.iso" if release is not None else _installed_iso(self.data / "iso"),
+                "iso": selected_iso,
                 "generation": generation,
             })
             # Slow installation is outside the lock. Only a completed, stopped
@@ -469,19 +475,11 @@ class VmManager:
         panel must still render with no network, and "unknown" is an honest
         answer that never fabricates an update prompt.
         """
-        import json as _json
-        import urllib.request
-
-        request = urllib.request.Request(
-            "https://api.github.com/repos/omacom/omarchy/releases/latest",
-            headers={"Accept": "application/vnd.github+json"},
-        )
+        from .vm_release import newest_signed_release
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                tag = _json.loads(response.read(1 << 20)).get("tag_name") or ""
+            return newest_signed_release(timeout=timeout)
         except (OSError, ValueError):
             return None
-        return tag.lstrip("v") or None
 
     def settings(self, *, check_updates=False):
         """The Desktop settings block: base image, storage, and the VM knobs.
@@ -1349,6 +1347,7 @@ class VmManager:
         return result
 
     def doctor(self, vm_id=None):
+        from .prerequisites import package_guidance
         tools = {
             name: shutil.which(name)
             for name in ("qemu-system-x86_64", "qemu-img", "ssh", "scp", "socat",
@@ -1362,11 +1361,14 @@ class VmManager:
         }
         key = Path.home() / ".ssh" / "id_ed25519.pub"
         base = self.base_status()
+        if not base["present"]:
+            tools.update((name, shutil.which(name)) for name in ("curl", "gpg", "pacman"))
         report = {
             "kind": self.KIND,
             "platform": sys.platform,
             "tools": tools,
             "firmware": firmware,
+            "package_guidance": package_guidance(name for name, found in (tools | firmware).items() if not found),
             "kvm": os.access("/dev/kvm", os.R_OK | os.W_OK),
             "ssh_key": key.is_file(),
             "base_image": base,
@@ -1401,11 +1403,6 @@ class VmManager:
             except (RealmError, OSError, ValueError, subprocess.SubprocessError) as exc:
                 report.update(ok=False, error=str(exc))
         return report
-
-
-def _installed_iso(iso_dir):
-    isos = sorted(Path(iso_dir).glob("omarchy-*.iso"))
-    return isos[-1].name if isos else None
 
 
 def _iso_version(name):

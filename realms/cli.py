@@ -46,8 +46,9 @@ def configure_vm_parser(parser):
     install = operations.add_parser(
         "install",
         help="Download the signed Omarchy ISO and build this profile's base image")
-    install.add_argument(
-        "--iso", help="Use an already-downloaded ISO instead of fetching one")
+    source = install.add_mutually_exclusive_group()
+    source.add_argument("--version", metavar="X.Y.Z", help="Install this exact stable Omarchy release; never substitute another")
+    source.add_argument("--iso", help="Verify a local ISO with its adjacent .sig instead of downloading")
     operations.add_parser("status", help="Base image, storage and prerequisites")
     settings = operations.add_parser(
         "settings", help="Base image, storage, memory and network as one block")
@@ -166,7 +167,7 @@ def run_vm(args):
     if args.vm_operation == "install":
         # Long, loud and explicit: a 5 GB download plus an unattended install
         # is not something to run behind a spinner.
-        result = manager.install_base(iso=getattr(args, "iso", None), stdout=sys.stderr)
+        result = manager.install_base(iso=args.iso, release=args.version, stdout=sys.stderr)
     elif args.vm_operation == "status":
         result = {
             "base": manager.base_status(),

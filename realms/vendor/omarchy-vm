@@ -143,11 +143,7 @@ qmp() {
 }
 
 latest_iso_version() {
-  # Each Omarchy release gets an ISO named after its version. The omarchy-iso
-  # repository publishes no releases of its own, and the download host serves
-  # them by exact version with no "latest" alias.
-  curl -fsSL https://api.github.com/repos/omacom/omarchy/releases/latest 2>/dev/null |
-    jq -r '.tag_name // empty' | sed 's/^v//'
+  python3 -I "$(dirname "${BASH_SOURCE[0]}")/../vm_release.py"
 }
 
 # Verify the release signature against the Omarchy signing key before a 6 GB
@@ -165,8 +161,8 @@ verify_iso() {
 
   if ! gpg --homedir /etc/pacman.d/gnupg --status-fd 1 --verify "$signature" "$iso" 2>/dev/null |
     grep -q "^\\[GNUPG:\\] VALIDSIG .*$SIGNING_KEY"; then
-    rm -f "$iso" "$signature"
-    abort "ISO signature does not verify against $SIGNING_KEY. Removed the download."
+    if [[ ${2:-local} == cached ]]; then rm -f -- "$iso" "$signature"; fi
+    abort "ISO signature does not verify against $SIGNING_KEY. Refusing installation."
   fi
   echo "Signature verified."
 }
@@ -190,7 +186,7 @@ fetch_iso() {
   local version="${1:-}" iso
 
   if [[ -z $version ]]; then
-    version=$(latest_iso_version)
+    version=$(latest_iso_version) || abort "Could not discover a signed Omarchy release."
   fi
   [[ -n $version ]] || abort "Could not determine the latest ISO version. Pass one with --iso PATH."
 
@@ -207,10 +203,10 @@ fetch_iso() {
       abort "Download failed."
     curl -fsSL -o "$iso.sig" "https://iso.omarchy.org/omarchy-$version.iso.sig" ||
       abort "Signature download failed."
-    mv "$iso.part" "$iso"
+    mv "$iso.part" "$iso" || abort "Could not publish downloaded ISO."
   fi
   installer_progress verifying || return $?
-  verify_iso "$iso" >&2
+  verify_iso "$iso" cached >&2 || return $?
 
   echo "$iso"
 }
@@ -358,8 +354,9 @@ cmd_install() {
         shift 2
         ;;
       --iso)
+        [[ $iso_supplied == 0 && -n ${2:-} ]] || abort "Expected one non-empty --iso path."
         iso_supplied=1
-        iso="${2:-}"
+        iso="$2"
         shift 2
         ;;
       *)
@@ -398,9 +395,16 @@ cmd_install() {
     )
   fi
 
-  if [[ -z $iso ]]; then
-    iso=$(fetch_iso "$version")
+  if [[ $iso_supplied == 1 ]]; then
+    # Pass a pathname, not an option, even for relative names starting in '-'.
+    [[ $iso == /* ]] || iso="$PWD/$iso"
+    [[ -f $iso ]] || abort "ISO not found: $iso"
+    installer_progress verifying || return $?
+    verify_iso "$iso" || return $?
+  else
+    iso=$(fetch_iso "$version") || return $?
   fi
+  basename -- "$iso" > "$VM_HOME/installed-iso"
   [[ -f $iso ]] || abort "ISO not found: $iso"
   # QEMU runs from a systemd user unit, which starts in the home directory
   # rather than where the command was typed, so a relative --iso would be
@@ -855,8 +859,8 @@ usage() {
 omarchy vm - a disposable Omarchy in QEMU/KVM
 
   install [--version X.Y.Z | --iso PATH]
-                           Install a guest, unattended. Downloads and verifies
-                            the latest ISO unless one is given.
+                           Install from the newest stable release with an ISO and
+                           signature, an exact version, or a signed local ISO.
   launch                    Start the VM.
   stop                      Power it off.
   status                    Show state, SSH, disk and snapshots.

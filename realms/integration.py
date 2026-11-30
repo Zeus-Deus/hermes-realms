@@ -445,7 +445,7 @@ class SetupError(ValueError):
 
 
 def setup_status(*, driver_executable=None):
-    import shutil
+    from .prerequisites import manual_step, native_tools, package_guidance
     import sys
 
     from .config import driver_path
@@ -457,30 +457,12 @@ def setup_status(*, driver_executable=None):
         missing.append("Linux")
     if not execution_verified(driver):
         missing.append("pinned Cua driver (run hermes realms install-driver in this profile)")
-    missing.extend(
-        name for name in (
-                "labwc",
-                "setpriv",
-                "Xwayland",
-                "wayvnc",
-                "dbus-daemon",
-                "systemd-run",
-                "systemd-inhibit",
-                "grim",
-                "wlr-randr",
-                "gdbus",
-                "bwrap",
-        ) if not shutil.which(name)
-    )
-    missing.extend(
-        path for path in ("/usr/lib/at-spi-bus-launcher", "/usr/lib/at-spi2-registryd")
-        if not os.access(path, os.X_OK)
-    )
+    guidance = package_guidance(name for name, path in native_tools().items() if not path)
+    missing.extend(guidance['missing'])
     return {
         "ready": not missing,
-        "message": ("Realms setup required: " + "; ".join(missing)
-                    + ". Install missing system packages with your distribution's package manager; "
-                    "then run hermes realms doctor in this profile; host fallback is disabled.")
+        "message": ("Realms setup required: " + "; ".join(missing) + ". " + manual_step(guidance)
+                    + "Run hermes realms doctor in this profile; host fallback is disabled.")
         if missing else "Realms dependencies are available.",
     }
 
@@ -497,6 +479,7 @@ def vm_setup_status(home=None):
     default realm on a 5 GB download nobody asked for.
     """
     from .vm_manager import VmManager
+    from .prerequisites import manual_step
 
     try:
         report = VmManager(home).doctor()
@@ -509,8 +492,8 @@ def vm_setup_status(home=None):
         "message": (
             "Omarchy VM realm setup required: "
             + "; ".join(report["missing"])
-            + ". Install missing system packages with your distribution's package "
-            "manager, then run hermes realms vm install to build the base image; "
+            + ". " + manual_step(report["package_guidance"])
+            + "Run hermes realms vm install to build the base image; "
             "host fallback is disabled."
         ),
     }

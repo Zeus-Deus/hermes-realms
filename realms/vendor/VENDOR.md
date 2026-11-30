@@ -4,7 +4,7 @@
 `bin/omarchy-vm`, which adds a disposable Omarchy guest in QEMU/KVM to Omarchy
 itself. It is vendored rather than depended on so Realms works before that PR
 merges and on machines whose Omarchy predates it; a system `omarchy vm` can be
-preferred instead via `plugins.realms.vm.omarchy_vm_path`.
+preferred for managing existing guests via `plugins.realms.vm.omarchy_vm_path`, but not for installing a base.
 
 The guest it builds is installed by Omarchy's own GPG-verified release ISO. We
 do not build, host or modify an image.
@@ -62,10 +62,7 @@ literal stable ISO version (decimal components, no `v` prefix or leading zeros).
 It never resolves latest, and uses the existing download and pinned-signer
 verification for both fresh and cached ISOs. Invalid versions, duplicate
 selections and combining `--version` with `--iso` fail before installer effects.
-The manager forwards its optional `release` input only to the pinned vendored
-installer and records that selected filename, not the last sorted cache entry.
-Custom installers retain their legacy unpinned path; explicit release selection
-refuses them. This input seam does not implement Update/Later consent or UI.
+The public CLI forwards `--version` to the manager. Without a pin, the vendored installer uses `vm_release.py` to probe stable release versions in numeric order. Only confirmed missing ISO/signature assets are skipped. Discovery errors, download failures and signature failures abort. Local ISOs also require adjacent signatures from the pinned signer; rejected local inputs are not removed. The installer records the selected filename rather than guessing from the cache. Building a new base refuses a custom installer; the existing configuration key for managing guests is unchanged.
 
 **CIDATA image via `mformat`.** `build_cidata` formats the 4 MB answer disk with
 `mformat -i "$CIDATA" -v CIDATA ::` (mtools) instead of `mkfs.vfat` (dosfstools).
