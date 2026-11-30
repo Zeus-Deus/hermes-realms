@@ -18,6 +18,7 @@ provides_hooks:
   - on_session_open
   - post_compaction
   - subagent_start
+  - subagent_stop
   - on_session_start
   - on_session_finalize
   - on_session_reset

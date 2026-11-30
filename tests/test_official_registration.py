@@ -16,6 +16,9 @@ def test_guard_and_private_tool_lifetime(tmp_path, monkeypatch):
     config = home / "config.yaml"
     config.write_text("plugins:\n  enabled: [hermes-realms]\n")
     discover_plugins(force=True)
+    from hermes_cli.plugins_discovery import collect_directory_manifests
+    manifest, = (m for m in collect_directory_manifests() if m.name == 'hermes-realms')
+    assert {'subagent_start', 'subagent_stop'} <= set(manifest.provides_hooks)
     manager = get_plugin_manager()
     assert manager.has_middleware("tool_execution")
     load = runpy.run_path(str(PLUGIN_ROOT / "realms/_binding.py"))["load_runtime"]
