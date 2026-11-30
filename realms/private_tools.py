@@ -2,6 +2,7 @@
 import json
 
 from .target_contexts import select_for
+from .capture_result import Capture
 from . import private_computer, private_jobs
 
 
@@ -13,7 +14,7 @@ def _schema(name, description, properties, required):
 
 SCHEMAS = {
     'realm_terminal': _schema('realm_terminal', 'Run a command on the selected private desktop. Use background=true, then poll/log/kill with the returned job_id. No PTY, command input or host fallback.', private_jobs.PROPERTIES, []),
-    'realm_computer': _schema('realm_computer', 'Capture the selected private desktop, then click, drag, type or press a key. A fresh capture is required before each input. No host fallback.', {
+    'realm_computer': _schema('realm_computer', 'Capture the selected private desktop, then click, drag, type or press a key. Screenshots are saved on the owning backend. Hermes vision routing may send a preview to its configured auxiliary vision model. A fresh capture is required before each input. Never guess coordinates or use a host desktop as fallback.', {
         'action': {'type': 'string', 'enum': list(private_computer.FIELDS)},
         **{key: {'type': 'integer'} for key in sorted(private_computer.COORDS)},
         'button': {'enum': ['left', 'middle', 'right']}, 'click_count': {'enum': [1, 2]},

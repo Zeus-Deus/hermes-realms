@@ -35,10 +35,12 @@ class Lease:
     revoked: bool = False
     frame: tuple | None = None
     driver: tuple | None = None
+    last_capture: tuple | None = None
 
     def close_driver(self):
         cached, self.driver = self.driver, None
         self.frame = None
+        self.last_capture = None
         if cached:
             cached[3].__exit__(None, None, None)
 

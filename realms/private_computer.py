@@ -1,5 +1,6 @@
 """Lease-scoped private driver. No default socket, machine-wide daemon or input retry."""
 import base64
+import hashlib
 from contextlib import ExitStack, contextmanager
 import json
 import os
@@ -12,6 +13,7 @@ import tempfile
 import time
 
 from .vm_cua import _private_directory
+from .capture_result import Capture
 
 
 FIELDS = {'capture': (), 'click': ('x', 'y'), 'type': ('text',), 'key': ('key',),
@@ -79,9 +81,7 @@ def _image(reply):
     width, height = struct.unpack('>II', data[16:24])
     if not 0 < width <= 8192 or not 0 < height <= 8192:
         raise ValueError('Invalid capture size')
-    text = f'Private desktop: {width}x{height}. Coordinates are relative to this image.'
-    return (width, height), {'_multimodal': True, 'text_summary': text, 'content': [
-        {'type': 'text', 'text': text}, {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + b64}}]}
+    return (width, height), data
 
 
 def use(service, owner, session_id, lease, selection, args, approved_policy):
@@ -154,9 +154,16 @@ def use(service, owner, session_id, lease, selection, args, approved_policy):
                 if not args.get('capture_after'):
                     return {'action': args['action'], 'message': 'Input sent. Capture to verify the effect.'}
             call('set_config', {'session': launch.session_name, 'key': 'capture_scope', 'value': 'desktop'})
-            size, result = _image(call('get_desktop_state', {'session': launch.session_name}))
+            size, pixels = _image(call('get_desktop_state', {'session': launch.session_name}))
             check()
-            lease.frame = binding, size
+            # As on stock Hermes, omit up to two identical frames. Never
+            # share that observation across a grant, control epoch or session.
+            identity = key, hashlib.sha256(pixels).digest()
+            last, streak = lease.last_capture or (None, 0)
+            repeats = streak + 1 if identity == last and streak < 2 else 0
+            result = Capture.save(service.home, size, pixels, unchanged=bool(repeats))
+            lease.last_capture = (identity, repeats) if result.path else None
+            lease.frame = (binding, size) if result.path else None
             return result
     except BaseException:
         lease.close_driver()

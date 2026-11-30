@@ -11,6 +11,14 @@ Realms provides optional private test desktops. The agent keeps its normal termi
 
 The focused Desktop composer shows status and controls. Watch opens a local, view-only browser link; a human can take over and hand back. A remote connection must use the viewer on the owning host. Use `/realm status --json` for diagnostics, `/realm repair` for the selected driver connection and `/realm off` to revoke agent use without stopping the desktop.
 
+### Screenshots
+
+`realm_computer` saves the original PNG in the **owning backend’s** profile image cache and returns `screenshot_path`. The file is owner-only; Realms keeps the newest 20 captures in the selected cache. A path from a remote backend is not a path on your laptop. Use the exact path with a Hermes attachment surface that can read that backend; the plugin does not publish an image URL or send a chat attachment on its own.
+
+Capture and `capture_after` use Hermes’s built-in `vision_analyze` route. Depending on the active model and Hermes image settings, the model receives pixels or the configured auxiliary vision service receives a preview and returns a text description. This does not prompt separately. Large previews are limited to a 1456-pixel long edge; coordinates refer to the original dimensions. Two consecutive unchanged observations may reuse the prior image without another vision call.
+
+If vision fails, the result says so and retains the original path when it could be saved securely. A path or dimensions alone are not visual verification. Do not guess coordinates or replay an input whose effect you cannot see. Human takeover, Disable and the existing input approval rules still apply.
+
 ## From a terminal
 
 ```sh
