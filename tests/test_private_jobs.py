@@ -96,13 +96,16 @@ def test_profile_deadline_workdir_and_bounded_head_tail(terminal, selected_servi
     assert terminal(command='sleep 1.1; printf ready', timeout=3)['output'] == 'ready'
 
 
-def test_guest_background_and_pty_refused_before_allocation(terminal, selected_service):
-    service, owner, starts, *_ = selected_service
+def test_guest_job_requires_a_target_reaping_receipt(terminal, selected_service, tmp_path):
+    service, owner, starts, record, *_ = selected_service
     service.owners.set_kind(owner, 'omarchy-vm')
-    for extra, reason in [({'background': True}, 'guest'), ({'pty': True}, 'PTY')]:
-        with pytest.raises((PermissionError, ValueError), match=reason):
-            terminal(command='printf forbidden', **extra)
+    record.update(id='v-' + 'a' * 24, compute_generation='c' * 32)
+    with pytest.raises(ValueError, match='PTY'):
+        terminal(command='true', pty=True)
     assert not starts
+    job = terminal(command='printf guest; exec sleep 15', background=True, workdir=str(tmp_path))['job_id']
+    assert until(lambda: terminal(action='log', job_id=job).get('output')) == 'guest'
+    assert terminal(action='kill', job_id=job)['status'] == 'killed'
 
 
 def test_kind_race_cannot_admit_background_to_guest(terminal, selected_service, monkeypatch):

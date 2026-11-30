@@ -12,7 +12,7 @@ def _schema(name, description, properties, required):
 
 
 SCHEMAS = {
-    'realm_terminal': _schema('realm_terminal', 'Run a command on the selected private desktop. For regular Realms use background=true, then poll/log/kill with the returned job_id. No PTY, command input or host fallback.', private_jobs.PROPERTIES, []),
+    'realm_terminal': _schema('realm_terminal', 'Run a command on the selected private desktop. Use background=true, then poll/log/kill with the returned job_id. No PTY, command input or host fallback.', private_jobs.PROPERTIES, []),
     'realm_computer': _schema('realm_computer', 'Capture the selected private desktop, then click, drag, type or press a key. A fresh capture is required before each input. No host fallback.', {
         'action': {'type': 'string', 'enum': list(private_computer.FIELDS)},
         **{key: {'type': 'integer'} for key in sorted(private_computer.COORDS)},
@@ -72,8 +72,6 @@ def execute(service, name, args, *, session_id, task_id=None):
         if command is None:
             return private_jobs.operate(service, args, owner, session_id, lambda: service.owners.dispatch(**identity) == (owner, grant))
         kind = service.kind(owner)
-        if args.get('background') and kind == 'omarchy-vm':
-            raise PermissionError('Background guest jobs are unavailable: SSH disconnect is not proof of guest termination')
         settings = private_jobs.limits(service.home, args)
     selection = select_for(service, purpose, command=command, session_id=session_id, task_id=task_id)
     policy = private_computer.policy(session_id) if purpose == 'cua' else None

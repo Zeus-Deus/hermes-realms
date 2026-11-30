@@ -15,7 +15,7 @@ from .viewer_state import ControlAuthority
 
 PROPERTIES = {
     'command': {'type': 'string'},
-    'background': {'type': 'boolean', 'description': 'Regular Realm only. Returns a private job_id.'},
+    'background': {'type': 'boolean', 'description': 'Returns a private job_id; guest termination requires a guest supervisor receipt.'},
     'timeout': {'type': 'integer', 'minimum': 1, 'description': 'Deadline in target seconds.'},
     'workdir': {'type': 'string', 'description': 'Absolute directory inside the target, for this command only.'},
     'action': {'type': 'string', 'enum': ['poll', 'log', 'kill']},
