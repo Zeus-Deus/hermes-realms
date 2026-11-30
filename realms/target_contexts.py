@@ -36,6 +36,8 @@ class Lease:
     frame: tuple | None = None
     driver: tuple | None = None
     last_capture: tuple | None = None
+    target_id: str | None = None
+    target_kind: str | None = None
 
     def close_driver(self):
         cached, self.driver = self.driver, None
@@ -168,7 +170,7 @@ def context_for(service, owner, purpose, *, selected=None, record=None):
             current[2].revoked = True
             current[2].close_driver()
         context = _BUILDERS[kind](service, owner, record, purpose)
-        lease = Lease(context)
+        lease = Lease(context, target_id=record["id"], target_kind=kind)
         service._target_contexts[key] = (record["id"], incarnation, lease)
         return lease
 

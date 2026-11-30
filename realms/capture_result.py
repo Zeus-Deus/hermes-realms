@@ -31,6 +31,7 @@ class Capture:
     height: int
     path: Path | None
     unchanged: bool
+    verified_target: dict | None = None
 
     @classmethod
     def save(cls, home: Path, size: tuple[int, int], data: bytes, *, unchanged=False):
@@ -72,6 +73,8 @@ class Capture:
     def deliver(self, dispatch, *, session_id, task_id):
         summary = f'Private desktop: {self.width}x{self.height}.'
         meta: dict = {'width': self.width, 'height': self.height}
+        if self.verified_target:
+            meta['verified_target'] = self.verified_target
         if self.path is None:
             return {**meta, 'vision_unavailable': True, 'summary': summary + ' Could not securely save the screenshot; no image was sent.'}
         meta['screenshot_path'] = str(self.path)

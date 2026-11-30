@@ -101,7 +101,11 @@ def execute(service, name, args, *, session_id, task_id=None):
                 if getattr(lease, 'frame_grant', None) != grant:
                     lease.frame = None
                     lease.frame_grant = grant
-                return private_computer.use(service, owner, session_id, lease, selection, args, policy)
+                from dataclasses import replace
+                target = {"kind": lease.target_kind, "id": lease.target_id}
+                result = private_computer.use(service, owner, session_id, lease, selection, args, policy)
+                return (replace(result, verified_target=target) if isinstance(result, Capture)
+                        else {**result, 'verified_target': target})
             # The helper is inert until finish_launch checks the same selection
             # again and sends GO. No authority lock spans command completion.
             assert settings is not None

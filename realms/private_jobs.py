@@ -100,12 +100,13 @@ def clip(data, limit):
 
 
 class Job:
-    def __init__(self, context, args, settings, owner, session_id, check, parent, guest):
+    def __init__(self, context, args, settings, owner, session_id, check, parent, guest, target):
         if not context.command_prefix:
             raise PermissionError('Private launcher unavailable')
         self.timeout, self.inline = settings
         self.owner, self.session, self.check, self.parent = owner, session_id, check, parent
         self.id, self.nonce = secrets.token_hex(16), secrets.token_hex(16)
+        self.target = target
         self.command = args['command']
         self.background = args.get('background', False)
         self.ready, self.launched, self.finished = threading.Event(), threading.Event(), threading.Event()
@@ -219,7 +220,7 @@ class Job:
     def snapshot(self, action, offset=None):
         if self.status == 'unverified':
             raise RuntimeError(UNCERTAIN)
-        result = {'status': self.status, 'exit_code': self.code}
+        result = {'status': self.status, 'exit_code': self.code, 'verified_target': self.target}
         if action != 'foreground':
             result['job_id'] = self.id
         if action in ('log', 'foreground'):
@@ -255,7 +256,8 @@ def prepare(service, lease, args, settings, owner, session_id, check, parent):
             del table[key]
     if len(table) >= CAPACITY:
         raise RuntimeError('Private job capacity reached; completed logs expire after five minutes')
-    job = Job(lease.context, args, settings, owner, session_id, check, parent, service.kind(owner) == 'omarchy-vm')
+    job = Job(lease.context, args, settings, owner, session_id, check, parent, service.kind(owner) == 'omarchy-vm',
+              {'kind': lease.target_kind, 'id': lease.target_id})
     table[job.id] = job
     return job
 
