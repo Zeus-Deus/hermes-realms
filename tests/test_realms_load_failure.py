@@ -196,3 +196,17 @@ def test_broken_guard_checks_original_arguments_and_all_record_aliases(tmp_path,
     for owner in ('plain', 'other'):
         assert check('computer_use', owner, {})['error_code'] == 'realms_load_failed'
     assert not effects
+
+def test_degraded_guard_survives_unavailable_diagnostic_surfaces(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    home = _profile(tmp_path, monkeypatch, store=_realm_sessions)
+    handlers = {}
+    def unavailable(*args, **kwargs):
+        raise RuntimeError('diagnostic tool registration unavailable')
+    ctx = SimpleNamespace(register_middleware=lambda name, handler: handlers.update({name: handler}),
+                          register_tool=unavailable)
+    # A thrown registration exception would make PluginManager roll everything back.
+    runpy.run_path(str(PLUGIN_ROOT / 'plugin.py'))['register'](ctx)
+    blocked = handlers['tool_execution'](tool_name='terminal', args={'target': 'realm'}, session_id='unknown',
+                                         next_call=lambda _: pytest.fail('host dispatch'))
+    assert json.loads(blocked)['error_code'] == 'realms_load_failed'

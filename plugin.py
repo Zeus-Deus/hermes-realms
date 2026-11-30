@@ -1,6 +1,7 @@
 """Standalone native Hermes registration. Nothing patches the host or prompt."""
 
 import json
+import logging
 import shlex
 from pathlib import Path
 
@@ -19,7 +20,7 @@ def get_integration(home):
 
 SCHEMA = {
     "name": "realm",
-    "description": "Manage this conversation's optional private test desktop. Ordinary terminal, files, cwd and host authentication stay unchanged; there is nothing to exit after testing. Use on to select realm (labwc) or omarchy-vm (real Omarchy/Hyprland testing). Off disables agent target use without stopping the viewed desktop; it is not needed for host work. Status diagnoses independently of the GUI driver. Repair resets only this target's CUA connection; verify a fresh capture without replaying uncertain input or replacing the desktop. Watch is view-only until human takeover. Preserve work before stop or kind changes. Push/pull copy selected VM files. Never fall back to physical-desktop input or bypass human control. Load skill hermes-realms:realms; existing approvals apply.",
+    "description": "Manage this conversation's optional private test desktop. Ordinary terminal, files, cwd and host authentication stay unchanged; there is nothing to exit after testing. Use on to select realm (labwc) or omarchy-vm (real Omarchy/Hyprland testing). Off disables agent target use without stopping the viewed desktop; it is not needed for host work. Status diagnoses independently of the GUI driver. Repair resets only this target's CUA connection; verify a fresh capture without replaying uncertain input or replacing the desktop. Watch is a manual action, not a model tool. Preserve work before stop or kind changes. Push/pull copy selected VM files. Never fall back to physical-desktop input or bypass human control. Load skill hermes-realms:realms; existing approvals apply.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -92,8 +93,15 @@ def _register_degraded(ctx, exc):
                 "error_code": "realms_store_unavailable",
             })
     ctx.register_middleware("tool_execution", middleware)
-    ctx.register_tool("realm", "realms", SCHEMA, respond, check_fn=lambda: sys.platform == "linux")
-    ctx.register_command("realm", respond, description="Realms could not load; /realm status shows why")
+    # These surfaces only explain a refusal. Neither may roll back the guard.
+    try:
+        ctx.register_tool("realm", "realms", SCHEMA, respond, check_fn=lambda: sys.platform == "linux")
+    except Exception:
+        logging.getLogger(__name__).exception("Realm diagnostic tool unavailable")
+    try:
+        ctx.register_command("realm", respond, description="Realms could not load; /realm status shows why")
+    except Exception:
+        logging.getLogger(__name__).exception("Realm diagnostic command unavailable")
 
 
 def register(ctx):
@@ -201,6 +209,5 @@ def register(ctx):
                            description="Use a private desktop without changing ordinary tools.")
         active = True
     except Exception:
-        import logging
         logging.getLogger(__name__).exception("Realms activation incomplete; execution paused")
 
