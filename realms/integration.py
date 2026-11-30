@@ -635,10 +635,16 @@ class RealmIntegration:
                              (old_session_id,)).fetchone()
             new = db.execute("SELECT owner FROM aliases WHERE kind='session_id' AND value=?",
                              (session_id,)).fetchone()
-            if not old or (new and old != new):
+            def delegation(sid):
+                return db.execute('SELECT parent_owner FROM delegated WHERE session_id=?', (sid,)).fetchone()
+            parent = delegation(old_session_id)
+            if not old or (new and (old != new or parent != delegation(session_id))):
                 raise OwnerError("Compaction ownership mismatch")
             db.execute("INSERT OR IGNORE INTO aliases(kind,value,owner) VALUES ('session_id',?,?)",
                        (session_id, old[0]))
+            if parent:
+                db.execute('INSERT OR IGNORE INTO delegated(session_id,parent_owner) VALUES (?,?)',
+                           (session_id, parent[0]))
 
     def records(self, owner):
         return [

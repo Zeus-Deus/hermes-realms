@@ -96,7 +96,9 @@ def test_registered_dispatch_holds_legacy_despite_early_approve_and_failures(reg
     assert result["permission"]["state"] == "legacy-pending"
     assert service._vm is None and service._attachments == {}
     for identity in ({}, {"session_id": "private", "task_id": "unbound"}):
-        assert json.loads(model_tools.handle_function_call("permission_probe", {}, **identity))["error_code"] == "legacy_permission_review_required"
+        assert json.loads(model_tools.handle_function_call("permission_probe", {}, session_id=identity.get("session_id"),
+                                                        task_id=identity.get("task_id")))["error_code"] == (
+            "legacy_permission_review_required" if identity else "realms_session_unbound")
     # A session Realms never heard of is still held, but named honestly.
     assert json.loads(model_tools.handle_function_call("permission_probe", {}, session_id="missing"))["error_code"] == "realms_session_unbound"
     # An unreadable store still refuses, but says so: it is not a permission review.

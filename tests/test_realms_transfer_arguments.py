@@ -46,7 +46,13 @@ def test_transfer_dispatch_preserves_literal_paths(tmp_path, monkeypatch, surfac
     plugin["_load_runtime"]("bridge").get_profile_viewer(home)
     owner = service.bind(session_origin="fresh", session_id="transfer-parent", task_id="transfer-task")
     service.owners.set_kind(owner, "omarchy-vm")
-    record = {"id": "vm-" + "a" * 24, "session_id": owner, "status": "running"}
+    record = {"id": "v-" + "a" * 24, "generation": "b" * 32, "session_id": owner, "status": "running"}
+    from tools import approval_prompt
+    prompts = []
+    def approve(message, *_, **kw):
+        prompts.append(json.loads(message))
+        return 'accept'
+    monkeypatch.setattr(approval_prompt, 'request_elicitation_consent', approve)
     seen = []
     def transfer(realm_id, source, destination):
         seen.append((realm_id, source, destination))
@@ -61,6 +67,10 @@ def test_transfer_dispatch_preserves_literal_paths(tmp_path, monkeypatch, surfac
                             if surface == "tool" else commands["realm"](shlex.join([action, source, destination]), **identity))
         assert result == {"dispatched": True}
         assert seen == [(record["id"], source, destination)]
+        if surface == 'tool':
+            assert prompts[0]['operation'] == {action: [source, destination], 'vm': record['id']}
+        else:
+            assert not prompts
     finally:
         service._vm = None
         for callback in teardown:

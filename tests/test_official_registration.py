@@ -27,6 +27,13 @@ def test_guard_and_private_tool_lifetime(tmp_path, monkeypatch):
                        ("computer_use", {"action": "capture"})]:
         result = json.loads(handle_function_call(name, args, session_id="chat"))
         assert result["error_code"] == "realms_private_tool_required", result
+    assert json.loads(handle_function_call('realm', {'action': 'status'}, session_id='chat'))['kind'] == 'realm'
+    service = load('integration').get_integration(home)
+    manager.invoke_hook('on_session_open', session_id='other', reason='create', platform='cli')
+    for identity in ({'task_id': 'known-task'}, {'session_id': 'other', 'stored_session_id': 'chat'}):
+        owners.bind(session_id='other', task_id='known-task')
+        result = service.execution_middleware(tool_name='read_file', args={}, next_call=lambda _: '{}', **identity)
+        assert json.loads(result).get('error'), identity
     # Nested execute_code goes through the real stock RPC dispatch too.
     from tools.code_execution_rpc import _default_dispatch
     nested = _default_dispatch('nested-task', session_id='chat')
@@ -34,6 +41,8 @@ def test_guard_and_private_tool_lifetime(tmp_path, monkeypatch):
         assert json.loads(nested(name, args))['error_code'] == 'realms_private_tool_required'
     manager.invoke_hook('subagent_start', parent_session_id='chat', child_session_id='child')
     assert owners.delegated('child') == 'chat'
+    manager.invoke_hook('post_compaction', session_id='compacted-child', old_session_id='child')
+    assert owners.delegated('compacted-child') == 'chat'
     assert json.loads(handle_function_call('realm_terminal', {'command':'true'}, session_id='child')).get('error_code') == 'realms_parent_required'
     for name in ("realm", "realm_terminal", "realm_computer"):
         assert registry.get_entry(name) is not None

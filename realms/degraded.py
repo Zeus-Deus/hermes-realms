@@ -94,7 +94,7 @@ class Degraded:
                 return json.dumps(self.storage_error())
             aliases, owners = self.snapshot()
             identity = [(key, context.get(key)) for key in IDENTITY if context.get(key)]
-            if not identity:
+            if not context.get("session_id") and not any(context.get(k) for k in SESSION_KEYS):
                 # Without an identity the caller could be any conversation.
                 blocked = bool(owners)
             else:
