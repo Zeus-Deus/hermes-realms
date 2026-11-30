@@ -30,6 +30,7 @@ SCHEMA = {
                          "push", "pull"],
             },
             "size": {"type": "string", "description": "WIDTHxHEIGHT for action=size"},
+            "separate": {"type": "boolean", "description": "Delegated child only: on with separate=true selects its own private desktop instead of sharing the parent's selected desktop."},
             "kind": {
                 "type": "string",
                 "enum": ["realm", "omarchy-vm"],
@@ -59,7 +60,7 @@ def _raw_command(args):
     if not isinstance(args, dict) or set(args) - SCHEMA["parameters"]["properties"].keys():
         raise ValueError("Unsupported Realm arguments")
     action = args.get("action")
-    if action not in SCHEMA["parameters"]["properties"]["action"]["enum"]:
+    if not isinstance(action, str) or action not in SCHEMA["parameters"]["properties"]["action"]["enum"]:
         raise ValueError("Unsupported agent action. Use realm_computer for capture; Watch is a manual action.")
     if action in ("push", "pull") and not args.get("path"):
         raise ValueError("VM transfer requires an explicit path")
@@ -71,6 +72,12 @@ def _raw_command(args):
         "push": [args.get("path", ""), args.get("destination", "")],
         "pull": [args.get("path", ""), args.get("destination", "")],
     }.get(action, [])
+    if "separate" in args and (action != "on" or type(args["separate"]) is not bool):
+        raise ValueError("separate must be a boolean for action=on")
+    if action == "on" and "kind" in args and args["kind"] not in ("realm", "omarchy-vm"):
+        raise ValueError("Unsupported Realm kind")
+    if args.get("separate"):
+        arguments.append("--separate")
     return shlex.join([action, *(value for value in arguments if value)])
 
 
@@ -141,12 +148,17 @@ def register(ctx):
             if not active or Path(get_hermes_home()).resolve() != service.home:
                 raise PermissionError("Realm profile unavailable")
             # Resolve dispatch metadata, never enroll an owner from an action.
-            keys = {k: identity.get(k) for k in ("session_id", "task_id")}
+            keys = {k: identity.get(k) for k in ("session_id", "task_id", "stored_session_id", "runtime_session_id")}
             if not keys["session_id"]:
                 raise PermissionError("A proven conversation is required")
-            service.owners.resolve(**keys)
-            if service.owners.delegated(keys["session_id"]) and raw.split()[:1] != ["status"]:
-                raise PermissionError("Use the owning parent conversation for Realm operations")
+            owner, grant = service.owners.dispatch(**keys)
+            if grant:
+                parts = shlex.split(raw)
+                if parts == ["status"]:
+                    return service.status(owner)
+                if parts[:1] != ["on"] or "--separate" not in parts:
+                    raise PermissionError("Only the parent conversation can manage the shared Realm")
+                return service.child_select_separate(parts[1:], keys, grant)
             return service.command(raw, **keys, _agent=bool(identity.get("_agent")),
                                    platform=identity.get("platform"),
                                    surface="local" if identity.get("platform") in ("cli", "desktop", "tui") else "gateway")
@@ -202,7 +214,8 @@ def register(ctx):
                                        session_origin="fresh" if reason == "create" else None)))
         ctx.register_hook("on_session_start", lifecycle(lambda session_id, **kw: service.bind(session_id=session_id)))
         ctx.register_hook("subagent_start", lifecycle(lambda parent_session_id, child_session_id, **kw:
-                          service.bind(session_id=child_session_id, parent_session_id=parent_session_id)))
+                          service.child_started(parent_session_id=parent_session_id, child_session_id=child_session_id)))
+        ctx.register_hook("subagent_stop", lifecycle(service.child_stopped))
         ctx.register_hook("post_compaction", lifecycle(service.compacted))
         ctx.register_hook("on_session_finalize", lifecycle(lambda session_id, **kw: service.finalize(session_id=session_id)))
         ctx.register_hook("on_session_reset", lifecycle(service.reset))

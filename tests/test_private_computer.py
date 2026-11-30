@@ -60,3 +60,16 @@ elif verb=='call':
     assert (directory/'effect').read_text() == '0'
     with pytest.raises(PermissionError, match='capture'):
         call('click', x=0, y=0)
+    # The same child session id may be continued. A prior incarnation's
+    # capture cannot authorize the continued child's first input.
+    from hermes_cli.plugins import get_plugin_manager
+    hooks = get_plugin_manager()
+    ids = dict(parent_session_id='parent', child_session_id='child')
+    hooks.invoke_hook('subagent_start', **ids)
+    child_capture = handle_function_call('realm_computer', {'action': 'capture'}, session_id='child')
+    assert isinstance(child_capture, dict) and child_capture['_multimodal']
+    hooks.invoke_hook('subagent_stop', **ids)
+    hooks.invoke_hook('subagent_start', **ids)
+    (directory/'effect').unlink()
+    refused = handle_function_call('realm_computer', {'action': 'click', 'x': 0, 'y': 0}, session_id='child')
+    assert 'capture' in json.loads(refused).get('error', '') and not (directory/'effect').exists()

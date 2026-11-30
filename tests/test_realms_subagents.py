@@ -186,3 +186,142 @@ def test_separate_realm_follows_a_parent_permission_hold(service):
     assert service.owners.permission(separate)["state"] == "legacy-pending"
     result, calls = _middleware(service, session_id="child", task_id="child-task")
     assert calls == [] and json.loads(result)["error_code"] == "legacy_permission_review_required"
+
+from test_realms_target_selection import selected_service  # noqa: E402,F401
+
+
+@pytest.fixture
+def child_api(selected_service, monkeypatch):
+    from hermes_cli.plugins import discover_plugins, get_plugin_manager
+    from model_tools import handle_function_call
+    from realms_test_paths import install_user_plugin
+    from tools import approval_prompt
+    service, owner, starts, record, persist, _ = selected_service
+    install_user_plugin(service.home)
+    (service.home / 'config.yaml').write_text('plugins: {enabled: [hermes-realms]}')
+    discover_plugins(force=True)
+    mgr = get_plugin_manager()
+    monkeypatch.setattr(approval_prompt, 'request_elicitation_consent', lambda *a, **k: 'accept')
+    integration = load('integration')
+    monkeypatch.setattr(integration, 'setup_status', lambda **kw: {'ready': True})
+    # Real SQLite, lifecycle, tool dispatcher and subprocess; only compute is inert.
+    def ready(owned, *, before_start=None):
+        if before_start:
+            before_start()
+        starts.append(owned)
+        record['session_id'] = owned
+        persist()
+        return dict(record)
+    monkeypatch.setattr(service, 'ready', ready)
+    service.owners.set_mode(owner, 'realm')
+    def call(sid, name='realm_terminal', args=None, **kw):
+        return json.loads(handle_function_call(name, args or {'command': 'printf child-output'}, session_id=sid, **kw))
+    def hook(event, sid='child', parent='parent'):
+        mgr.invoke_hook(event, parent_session_id=parent, child_session_id=sid)
+    yield service, mgr, call, hook, starts
+    # The inert transport is deliberately not a native lifecycle record.
+    (service.home / 'realms' / (record['id'] + '.json')).unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize('separate', [False, True])
+def test_trusted_dispatch_stop_and_continuation(child_api, separate):
+    service, mgr, call, hook, starts = child_api
+    assert call('child').get('error')
+    hook('subagent_start')
+    mgr.invoke_hook('post_compaction', old_session_id='child', session_id='next-child')
+    if separate:
+        result = call('next-child', 'realm', {'action': 'on', 'separate': True}, task_id='child-task')
+        assert result.get('mode') == 'realm', result
+    owner = service.owners.resolve(session_id='next-child')
+    assert (owner != 'parent') == separate
+    assert service.owners.resolve(session_id='child') == owner
+    assert call('next-child', task_id='child-task').get('output') == 'child-output'
+    assert starts == [owner]
+    for name, args in [('computer_use', {'action': 'capture'}), ('realm', {'action': 'stop'})]:
+        assert call('next-child', name, args).get('error')
+    hook('subagent_stop', 'child')  # either side of compaction names the same child
+    assert call('next-child').get('error') and call('child').get('error')
+    rows = load('permission_transition')._resources(service, owner)
+    assert [row['state'] for row in rows] == ['running']
+    hook('subagent_start', 'next-child')  # explicit continuation keeps its separate owner
+    assert call('next-child').get('output') == 'child-output'
+    assert call('child').get('error')
+
+
+def test_shared_owner_does_not_make_siblings_or_parent_aliases_interchangeable(child_api):
+    service, mgr, call, hook, starts = child_api
+    for sid in ('child', 'sibling'):
+        hook('subagent_start', sid)
+    assert call('sibling', 'realm', {'action':'status'}, task_id='sibling-task').get('mode') == 'realm'
+    for task in ('task', 'sibling-task'):
+        result = call('child', 'realm', {'action':'on','separate':True}, task_id=task)
+        assert result.get('error'), result
+        assert service.owners.resolve(task_id=task) == 'parent'
+    mgr.invoke_hook('post_compaction', old_session_id='child', session_id='sibling')
+    hook('subagent_stop', 'child')
+    assert call('sibling').get('output') == 'child-output'
+    assert call('child').get('error')
+
+
+@pytest.mark.parametrize('change', ['disable', 'hold', 'stop', 'stop-continue'])
+@pytest.mark.parametrize('separate', [False, True])
+def test_child_selected_before_revocation_never_launches(child_api, monkeypatch, change, separate):
+    service, mgr, call, hook, starts = child_api
+    hook('subagent_start')
+    if separate:
+        result = call('child', 'realm', {'action':'on','separate':True})
+        assert result.get('mode') == 'realm', result
+    private = load('private_tools')
+    original = private.select_for
+    crossed = []
+    def select(*a, **kw):
+        selection = original(*a, **kw)
+        crossed.append(True)
+        if change == 'disable':
+            service.command('off', session_id='parent')
+        elif change == 'hold':
+            with service.owners.connection() as db:
+                db.execute("UPDATE owners SET execution_contract=NULL WHERE id='parent'")
+        else:
+            hook('subagent_stop')
+            if change == 'stop-continue':
+                hook('subagent_start')
+        return selection
+    monkeypatch.setattr(private, 'select_for', select)
+    assert call('child').get('error') and crossed == [True] and not starts
+
+def test_two_delegated_cold_commands_share_one_target(child_api, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    service, mgr, call, hook, starts = child_api
+    private = load('private_tools')
+    original = private.select_for
+    barrier = threading.Barrier(2, timeout=15)
+    def cold(*args, **kw):
+        selected = original(*args, **kw)
+        assert not starts
+        barrier.wait()
+        return selected
+    monkeypatch.setattr(private, 'select_for', cold)
+    for child in ('left', 'right'):
+        hook('subagent_start', child)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(call, ('left', 'right')))
+    assert [r.get('output') for r in results] == ['child-output', 'child-output'], results
+    assert set(starts) == {'parent'}
+    assert len(load('permission_transition')._resources(service, 'parent')) == 1
+
+
+def test_only_current_backend_hook_authorizes_private_dispatch(child_api):
+    service, mgr, call, hook, starts = child_api
+    hook('subagent_start')
+    second = load('integration').RealmIntegration(service.home)
+    with pytest.raises(PermissionError, match='not active'):
+        second.owners.dispatch(session_id='child')
+    second.child_started(parent_session_id='parent', child_session_id='child')
+    assert call('child').get('error') and not starts
+    service.bind(session_origin='fresh', session_id='other')
+    hook('subagent_stop', parent='other')
+    assert second.owners.dispatch(session_id='child')[0] == 'parent'
+    second.child_stopped(parent_session_id='parent', child_session_id='child')
+    with pytest.raises(PermissionError):
+        second.owners.dispatch(session_id='child')

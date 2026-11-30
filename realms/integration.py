@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import os
 import sqlite3
+import uuid
 
 
 class OwnerError(PermissionError):
@@ -31,6 +32,7 @@ class OwnershipStore:
         self.root = Path(home).resolve() / "realms"
         self.path = self.root / "sessions.sqlite3"
         self.readonly = readonly
+        self._backend = uuid.uuid4().hex
         if readonly:
             return
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -66,6 +68,13 @@ class OwnershipStore:
             # Delegated subagent sessions. They share the delegating session's
             # owner, so their Realm ends with that session, not with them.
             db.execute("CREATE TABLE IF NOT EXISTS delegated (session_id TEXT PRIMARY KEY, parent_owner TEXT NOT NULL)")
+            columns = {r[1] for r in db.execute("PRAGMA table_info(delegated)")}
+            # Old links remain restrictions, never live grants. Only a new host
+            # start creates a lease, local to the backend receiving the hook.
+            for column in ("child_id", "lease"):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE delegated ADD COLUMN {column} TEXT")
+            db.execute("CREATE TABLE IF NOT EXISTS delegated_tasks (task_id TEXT PRIMARY KEY, child_id TEXT NOT NULL)")
             if "parent_owner" not in {row[1] for row in db.execute("PRAGMA table_info(owners)")}:
                 # Set only on a subagent's opt-in separate Realm.
                 db.execute("ALTER TABLE owners ADD COLUMN parent_owner TEXT")
@@ -156,6 +165,47 @@ class OwnershipStore:
             raise OwnerError("An active conversation is required")
         return result
 
+    @staticmethod
+    def _child(db, sid):
+        return db.execute("SELECT parent_owner,child_id,lease FROM delegated WHERE session_id=?", (sid,)).fetchone()
+
+    def _check_aliases(self, db, values, *, enroll=False):
+        sid, task = values.get('session_id'), values.get('task_id')
+        child = self._child(db, sid)
+        for key in ('stored_session_id', 'runtime_session_id'):
+            alias = values.get(key)
+            if alias and alias != sid:
+                other = self._child(db, alias)
+                if (child or other) and (not child or not other or not child[1] or child[:2] != other[:2]):
+                    raise OwnerError("Conflicting delegated session aliases")
+        if task:
+            claim = db.execute("SELECT child_id FROM delegated_tasks WHERE task_id=?", (task,)).fetchone()
+            if claim and (not child or claim != (child[1],)):
+                raise OwnerError("Conflicting delegated task alias")
+            if child and not claim:
+                if db.execute("SELECT 1 FROM aliases WHERE kind='task_id' AND value=?", (task,)).fetchone():
+                    raise OwnerError("Existing task alias is not this child's")
+                if enroll and child[1]:
+                    db.execute("INSERT INTO delegated_tasks VALUES (?,?)", (task, child[1]))
+        return child
+
+    def dispatch(self, *, allow_missing=False, **values):
+        """Resolve every supplied identifier and the exact live child incarnation together."""
+        ids = self.identifiers(values)
+        if not values.get('session_id'):
+            raise OwnerError("A proven conversation is required")
+        with self.connection(readonly=True) as db:
+            owner = self._resolve(db, ids, allow_missing)
+            child = self._check_aliases(db, values)
+            if child and (not child[2] or not child[2].startswith(self._backend + ':')):
+                raise OwnerError("Delegation ended or is not active in this backend")
+            if child and owner not in (child[0], child[1]):
+                raise OwnerError("Delegated owner changed")
+            if child:
+                generation, = db.execute("SELECT setup_generation FROM owners WHERE id=?", (child[0],)).fetchone()
+                return owner, (*child, generation)
+            return owner, None
+
     def bind(self, *, session_origin=None, parent_session_id=None, **values):
         """Bind trusted aliases to an owner.
 
@@ -172,6 +222,7 @@ class OwnershipStore:
             # that from a read so it never takes the store's write lock.
             try:
                 with self.connection(readonly=True) as db:
+                    self._check_aliases(db, values)
                     owners = {row[0] if row else None for kind, value in identifiers
                               for row in [db.execute("SELECT owner FROM aliases WHERE kind=? AND value=?",
                                                      (kind, value)).fetchone()]}
@@ -185,15 +236,27 @@ class OwnershipStore:
                 pass
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            parent_owner = None
-            if parent_session_id:
+            parent_owner = canonical = None
+            if parent_session_id is not None:
                 row = db.execute("SELECT owner FROM aliases WHERE kind='session_id' AND value=?",
                                  (parent_session_id,)).fetchone()
-                if row is None:
-                    raise OwnerError("The delegating conversation is not registered with Realms")
+                if row is None or self._child(db, parent_session_id):
+                    raise OwnerError("Delegation requires a registered parent conversation")
                 parent_owner = row[0]
-                db.execute("INSERT OR IGNORE INTO delegated(session_id,parent_owner) VALUES (?,?)",
-                           (values["session_id"], parent_owner))
+                sid = values['session_id']
+                existing = self._child(db, sid)
+                if existing:
+                    if existing[0] != parent_owner or not existing[1]:
+                        raise OwnerError("Conflicting or legacy delegation; start a new subagent")
+                    canonical = existing[1]
+                else:
+                    if db.execute("SELECT 1 FROM aliases WHERE kind='session_id' AND value=?", (sid,)).fetchone():
+                        raise OwnerError("Cannot delegate an existing conversation")
+                    canonical = sid
+                db.execute("UPDATE delegated SET lease=NULL WHERE child_id=?", (canonical,))
+                db.execute("INSERT OR REPLACE INTO delegated(session_id,parent_owner,child_id,lease) VALUES (?,?,?,?)",
+                           (sid, parent_owner, canonical, self._backend + ':' + uuid.uuid4().hex))
+            self._check_aliases(db, values, enroll=True)
             owners = {
                 row[0]
                 for kind, value in identifiers
@@ -204,7 +267,7 @@ class OwnershipStore:
                     ).fetchone()
                 )
             }
-            if len(owners) > 1 or (parent_owner and owners and owners != {parent_owner}):
+            if len(owners) > 1 or (parent_owner and not owners.issubset({parent_owner, canonical})):
                 raise OwnerError("Conflicting session owners")
             owner = next(iter(owners)) if owners else (parent_owner or values["session_id"])
             fresh = session_origin == "fresh"
@@ -223,12 +286,12 @@ class OwnershipStore:
     def resolve(self, *, allow_missing=False, **values):
         identifiers = self.identifiers(values)
         with self.connection(readonly=True) as db:
-            rows = [
-                db.execute(
-                    "SELECT owner FROM aliases WHERE kind=? AND value=?", (kind, value)
-                ).fetchone()
-                for kind, value in identifiers
-            ]
+            return self._resolve(db, identifiers, allow_missing)
+
+    @staticmethod
+    def _resolve(db, identifiers, allow_missing):
+        rows = [db.execute("SELECT owner FROM aliases WHERE kind=? AND value=?", (kind, value)).fetchone()
+                for kind, value in identifiers]
         if allow_missing and all(row is None for row in rows):
             return None
         if any(row is None for row in rows) or len({row[0] for row in rows}) != 1:
@@ -253,17 +316,23 @@ class OwnershipStore:
         only because the caller has already required that of the parent.
         """
         identifiers = self.identifiers(values)
-        owner = values["session_id"]
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            child = self._check_aliases(db, values, enroll=True)
+            if not child or child[0] != parent_owner or not child[2] or not child[2].startswith(self._backend + ':'):
+                raise OwnerError("Delegation is not active")
+            owner = child[1]
             row = db.execute("SELECT parent_owner FROM owners WHERE id=?", (owner,)).fetchone()
             if row is not None and row[0] != parent_owner:
                 raise OwnerError("Conflicting session owners")
             mode = db.execute("SELECT mode FROM owners WHERE id=?", (parent_owner,)).fetchone()
             db.execute("INSERT OR IGNORE INTO owners(id,execution_contract,mode,parent_owner) VALUES (?,?,?,?)",
                        (owner, "optional-targets-v1", mode[0] if mode else None, parent_owner))
-            db.executemany("UPDATE aliases SET owner=? WHERE kind=? AND value=? AND owner=?",
-                           [(owner, kind, value, parent_owner) for kind, value in identifiers])
+            # Move only the proven lineage, never a sibling's or parent's aliases.
+            db.execute("UPDATE aliases SET owner=? WHERE owner=? AND ((kind='task_id' AND value IN "
+                       "(SELECT task_id FROM delegated_tasks WHERE child_id=?)) OR (kind IN "
+                       "('session_id','stored_session_id','runtime_session_id') AND value IN "
+                       "(SELECT session_id FROM delegated WHERE child_id=?)))", (owner, parent_owner, owner, owner))
             db.executemany("INSERT OR IGNORE INTO aliases(kind,value,owner) VALUES (?,?,?)",
                            [(kind, value, owner) for kind, value in identifiers])
         return owner
@@ -629,22 +698,54 @@ class RealmIntegration:
         if not old_session_id or session_id == old_session_id:
             return
         self.owners.identifiers({"session_id": session_id})
-        with self.owners.connection() as db:
+        with self._lock, self.owners.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute("SELECT owner FROM aliases WHERE kind='session_id' AND value=?",
                              (old_session_id,)).fetchone()
             new = db.execute("SELECT owner FROM aliases WHERE kind='session_id' AND value=?",
                              (session_id,)).fetchone()
-            def delegation(sid):
-                return db.execute('SELECT parent_owner FROM delegated WHERE session_id=?', (sid,)).fetchone()
-            parent = delegation(old_session_id)
-            if not old or (new and (old != new or parent != delegation(session_id))):
+            child = self.owners._child(db, old_session_id)
+            if not old or (new and (old != new or child != self.owners._child(db, session_id))):
                 raise OwnerError("Compaction ownership mismatch")
             db.execute("INSERT OR IGNORE INTO aliases(kind,value,owner) VALUES ('session_id',?,?)",
                        (session_id, old[0]))
-            if parent:
-                db.execute('INSERT OR IGNORE INTO delegated(session_id,parent_owner) VALUES (?,?)',
-                           (session_id, parent[0]))
+            if child:
+                db.execute('INSERT OR IGNORE INTO delegated(session_id,parent_owner,child_id,lease) VALUES (?,?,?,?)',
+                           (session_id, *child))
+                db.execute('UPDATE delegated SET lease=NULL WHERE session_id=?', (old_session_id,))
+
+    def child_started(self, *, parent_session_id, child_session_id):
+        parent = self.owners.resolve(session_id=parent_session_id)
+        with self._lock, self.owners.activation_guard(parent):
+            return self.bind(session_id=child_session_id, parent_session_id=parent_session_id)
+
+    def child_select_separate(self, arguments, identity, grant):
+        from .permission_transition import require_optional
+        if arguments.count('--separate') != 1 or any(a not in ('--separate', 'omarchy', 'realm') for a in arguments):
+            raise ValueError("Use on --separate [omarchy]")
+        parent = grant[0]
+        with self._lock, self.owners.activation_guard(parent):
+            owner, current = self.owners.dispatch(**identity)
+            if grant != current:
+                raise OwnerError("Delegation changed")
+            require_optional(self, owner)
+            if self.owners.mode(owner, None) == 'host':
+                raise OwnerError("Realm use is disabled for this conversation")
+            separate = self.owners.separate(parent, **identity)
+            self._command_on(separate, [a for a in arguments if a != '--separate'], {**identity, '_agent': True})
+            return self.status(separate)
+
+    def child_stopped(self, *, parent_session_id, child_session_id, **kw):
+        parent = self.owners.resolve(session_id=parent_session_id)
+        if self.owners.delegated(parent_session_id):
+            raise OwnerError("Delegation requires the owning parent")
+        with self._lock, self.owners.activation_guard(parent), self.owners.connection() as db:
+            if child_session_id is None:
+                # An incomplete stop cannot identify which child is still live.
+                db.execute('UPDATE delegated SET lease=NULL WHERE parent_owner=?', (parent,))
+            else:
+                db.execute('UPDATE delegated SET lease=NULL WHERE parent_owner=? AND child_id IN '
+                           '(SELECT child_id FROM delegated WHERE session_id=?)', (parent, child_session_id))
 
     def records(self, owner):
         return [
@@ -1162,10 +1263,13 @@ class RealmIntegration:
         if keys["session_id"] and self.owners.delegated(keys["session_id"]):
             # A subagent finishing is not the session ending: the Realm, shared
             # or separate, belongs to the delegating session.
+            parent = self.owners.delegated(keys['session_id'])
+            self.child_stopped(parent_session_id=parent, child_session_id=keys['session_id'])
             return
         owner = self.owners.resolve(allow_missing=True, **keys)
         if owner is not None:
             with self._lock:
+                self.child_stopped(parent_session_id=keys['session_id'], child_session_id=None)
                 for separate in self.owners.separate_owners(owner):
                     self.stop(separate)
                 self.stop(owner)

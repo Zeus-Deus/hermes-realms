@@ -43,7 +43,9 @@ def test_guard_and_private_tool_lifetime(tmp_path, monkeypatch):
     assert owners.delegated('child') == 'chat'
     manager.invoke_hook('post_compaction', session_id='compacted-child', old_session_id='child')
     assert owners.delegated('compacted-child') == 'chat'
-    assert json.loads(handle_function_call('realm_terminal', {'command':'true'}, session_id='child')).get('error_code') == 'realms_parent_required'
+    manager.invoke_hook('subagent_stop', parent_session_id='chat', child_session_id='compacted-child')
+    for sid in ('child', 'compacted-child'):
+        assert json.loads(handle_function_call('realm_terminal', {'command':'true'}, session_id=sid)).get('error')
     for name in ("realm", "realm_terminal", "realm_computer"):
         assert registry.get_entry(name) is not None
     config.write_text("plugins:\n  enabled: []\n  disabled: [hermes-realms]\n")

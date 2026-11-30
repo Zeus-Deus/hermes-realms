@@ -99,22 +99,36 @@ def execute(service, name, args, *, session_id, task_id=None):
         raise ValueError('Unsupported private operation or arguments; no host fallback')
     if not session_id:
         raise PermissionError('A proven conversation is required')
-    owner = service.owners.resolve(session_id=session_id, task_id=task_id)
-    if service.owners.delegated(session_id):
-        raise PermissionError("Private operations must be requested by the parent conversation")
+    from contextlib import nullcontext
+    identity = dict(session_id=session_id, task_id=task_id)
+    owner, grant = service.owners.dispatch(**identity)
+
+    def check_grant():
+        if grant and service.owners.dispatch(**identity) != (owner, grant):
+            raise PermissionError("Delegation changed; request a fresh private operation")
     selection = select_for(service, purpose, command=command, session_id=session_id, task_id=task_id)
     policy = private_computer.policy(session_id) if purpose == 'cua' else None
     _consent(session_id, owner, service.kind(owner), args)
-    with service._lock:
+    # For a separate desktop, lock the parent before the child's target lock.
+    # Stop/continuation and parent Disable must serialize with final dispatch.
+    parent_guard = service.owners.activation_guard(grant[0]) if grant and grant[0] != owner else nullcontext()
+    with service._lock, parent_guard:
+        check_grant()
         selection.check()
-        lease = selection.realize()
+        lease = selection.realize(before_start=check_grant) if grant else selection.realize()
         def check():
+            check_grant()
             selection.check()
             lease.check()
         check()
         with service.owners.activation_guard(owner):
             check()
             if purpose == 'cua':
+                # Session IDs can survive a stop/continue cycle. Pixels from
+                # one grant are not input authority for a later incarnation.
+                if getattr(lease, 'frame_grant', None) != grant:
+                    lease.frame = None
+                    lease.frame_grant = grant
                 return private_computer.use(service, owner, session_id, lease, selection, args, policy)
             from .viewer_state import ControlAuthority
             with ControlAuthority.agent_dispatch(service.home / 'realms/viewer'):
