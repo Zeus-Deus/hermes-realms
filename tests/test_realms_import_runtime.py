@@ -71,6 +71,10 @@ finally:
         while lifecycle.scope_info(record['guardian_unit'])['ActiveState'] not in ('inactive', 'failed'):
             assert time.monotonic() < deadline, 'guardian cleanup did not finish'
             time.sleep(0.05)
+    if record:
+        remaining, = manager.list()
+        assert remaining['id'] == record['id'] and remaining['status'] == 'stopped'
+        assert manager.delete(record['id'], session_id='import-isolation')
     assert manager.list() == []
 if record:
     stale = subprocess.run([sys.executable, '-P', '-c', frozen_code,

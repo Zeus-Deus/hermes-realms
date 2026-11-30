@@ -8,6 +8,7 @@ from realms_test_paths import PLUGIN_ROOT
 
 
 ROOT = PLUGIN_ROOT
+pytestmark = pytest.mark.live_system_guard_bypass  # Native-only; Stop our temporary profile's own scopes.
 load = run_path(str(ROOT / "realms/_binding.py"))["load_runtime"]
 
 
@@ -28,7 +29,7 @@ def retired(record):
 
 @pytest.mark.integration
 @pytest.mark.platforms("linux")
-@pytest.mark.live_system_guard_bypass  # Only starts and stops this temporary profile's own scope.
+
 def test_private_compositor_does_not_gain_file_privileges(tmp_path):
     manager = load("manager").Manager(tmp_path)
     record = manager.start("private-compositor")

@@ -8,6 +8,7 @@ from realms_test_paths import PLUGIN_ROOT
 
 @pytest.mark.platforms("linux")
 @pytest.mark.integration
+@pytest.mark.live_system_guard_bypass  # Exercise stop on the temporary manager's own scope.
 @pytest.mark.parametrize("post_query_unavailable", [False, True], ids=["active", "unknown"])
 def test_failed_stop_requires_fresh_terminal_observation(
     tmp_path, monkeypatch, post_query_unavailable

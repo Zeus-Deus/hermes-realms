@@ -185,7 +185,8 @@ if __name__ == "__main__":
 else:
     import pytest
 
-    pytestmark = [pytest.mark.platforms("linux"), pytest.mark.integration]
+    # Cleanup stops only creation-returned InvocationIDs of finite sleep units.
+    pytestmark = [pytest.mark.platforms("linux"), pytest.mark.integration, pytest.mark.live_system_guard_bypass]
 
     @pytest.mark.parametrize("death", ["normal", "old-owner-after-freeze", "adopter-after-freeze"])
     def test_legacy_routing_then_adoption_preserves_guest_and_peer(tmp_path, death):

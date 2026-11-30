@@ -36,6 +36,7 @@ def test_missing_driver_refuses_realm_selection_and_explains_recovery(tmp_path, 
 
 @pytest.mark.platforms("linux")
 @pytest.mark.integration
+@pytest.mark.allow_network  # Fetch the pinned release archive; verify both digests before execution.
 def test_setup_installs_repairs_and_executes_pinned_driver_in_own_profile(tmp_path, monkeypatch):
     import hashlib
     import os

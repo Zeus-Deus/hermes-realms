@@ -111,9 +111,15 @@ finally:
                 assert time.monotonic() < deadline, key + ' did not stop'
                 time.sleep(0.05)
     listed = cli('list')
-    assert listed.returncode == 0 and json.loads(listed.stdout) == []
+    assert listed.returncode == 0, listed.stderr
+    remaining = json.loads(listed.stdout)
+    if record:
+        assert [(r['id'], r['status']) for r in remaining] == [(record['id'], 'stopped')]
+        assert Path(record['workspace_dir']).is_dir()
+    else:
+        assert remaining == []
     assert not Path('canary').exists()
-print('native CLI: stdout/stderr, exit 0/7, runtime/process/unit/registry cleanup verified')
+print('native CLI: stdout/stderr, exit 0/7, compute cleanup and retained workspace verified')
 '''
     env = {key: os.environ[key] for key in ("PATH", "LANG", "TZ") if key in os.environ}
     env.update(HOME=str(tmp_path), HERMES_HOME=str(tmp_path / "profile"), PYTHONPATH=str(ROOT))

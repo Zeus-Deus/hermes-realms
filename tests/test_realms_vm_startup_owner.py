@@ -154,7 +154,8 @@ if __name__ == "__main__":
 else:
     import pytest
 
-    pytestmark = [pytest.mark.platforms("linux"), pytest.mark.integration]
+    # Cleanup stops only the creation-returned InvocationID of the fixture unit.
+    pytestmark = [pytest.mark.platforms("linux"), pytest.mark.integration, pytest.mark.live_system_guard_bypass]
 
     def test_owner_sigkill_before_readiness_retires_starting_unit(tmp_path):
         lifecycle = load("lifecycle")

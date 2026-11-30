@@ -164,6 +164,7 @@ def test_vm_cleanup_unknown_retains_exclusion(tmp_path, monkeypatch):
 
 
 @pytest.mark.integration
+@pytest.mark.live_system_guard_bypass  # Test-owned diskless QEMU, bounded by the generation's unit.
 @pytest.mark.parametrize("end", ["backend-death", "deadline", "cancel"])
 def test_real_systemd_qemu_install_lifetime(tmp_path, end):
     """Real QEMU/systemd, no image, guest, package install or live profile."""
