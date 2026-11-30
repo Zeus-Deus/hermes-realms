@@ -57,7 +57,7 @@ def execute(service, name, args, *, session_id, task_id=None):
     owner, grant = service.owners.dispatch(**identity)
 
     def check_grant():
-        if grant and service.owners.dispatch(**identity) != (owner, grant):
+        if service.owners.dispatch(**identity) != (owner, grant):
             raise PermissionError("Delegation changed; request a fresh private operation")
     settings = kind = None
     if purpose == 'terminal':

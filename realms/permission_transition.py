@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from .integration import OwnerError
+from .integration import DelegationError, OwnerError
 
 CONTRACT = "optional-targets-v1"
 HOLD = (
@@ -61,6 +61,8 @@ def middleware(service, *, tool_name, args, next_call, session_id=None, task_id=
                                "error": "Physical desktop access refused. Use realm_computer."})
         allowed = state in ("optional", "legacy-host") or tool_name in DISCOVERY or (
             tool_name == "realm" and args == {"action": "status"})
+    except DelegationError as exc:
+        return json.dumps({"error": str(exc), "error_code": "realms_delegation_unavailable"})
     except OwnerError:
         allowed = False
     except (OSError, ValueError, sqlite3.Error) as exc:

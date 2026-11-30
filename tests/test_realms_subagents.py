@@ -250,7 +250,7 @@ def test_trusted_dispatch_stop_and_continuation(child_api, separate):
 
 def test_shared_owner_does_not_make_siblings_or_parent_aliases_interchangeable(child_api):
     service, mgr, call, hook, starts = child_api
-    for sid in ('child', 'sibling'):
+    for sid in ('child', 'sibling', 'unrelated'):
         hook('subagent_start', sid)
     assert call('sibling', 'realm', {'action':'status'}, task_id='sibling-task').get('mode') == 'realm'
     for task in ('task', 'sibling-task'):
@@ -259,8 +259,10 @@ def test_shared_owner_does_not_make_siblings_or_parent_aliases_interchangeable(c
         assert service.owners.resolve(task_id=task) == 'parent'
     mgr.invoke_hook('post_compaction', old_session_id='child', session_id='sibling')
     hook('subagent_stop', 'child')
-    assert call('sibling').get('output') == 'child-output'
-    assert call('child').get('error')
+    # The host may keep dispatching with the collided destination ID even if
+    # a hook raises. Neither ambiguous identity is safe; the third one is.
+    assert call('sibling').get('error') and call('child').get('error')
+    assert call('unrelated').get('output') == 'child-output'
 
 
 @pytest.mark.parametrize('change', ['disable', 'hold', 'stop', 'stop-continue'])
@@ -325,3 +327,29 @@ def test_only_current_backend_hook_authorizes_private_dispatch(child_api):
     second.child_stopped(parent_session_id='parent', child_session_id='child')
     with pytest.raises(PermissionError):
         second.owners.dispatch(session_id='child')
+
+@pytest.mark.parametrize('collision', ['different-parent', 'existing-conversation', 'unknown-parent'])
+def test_failed_start_cannot_leave_preexisting_dispatch_authority(child_api, collision):
+    service, mgr, call, hook, starts = child_api
+    if collision == 'different-parent':
+        hook('subagent_start')
+        service.bind(session_origin='fresh', session_id='other')
+        hook('subagent_start', parent='other')
+    else:
+        service.bind(session_origin='fresh', session_id='child')
+        service.owners.set_mode('child', 'realm')
+        hook('subagent_start', parent='missing' if collision == 'unknown-parent' else 'parent')
+    # The host logs a hook error and continues. It is the dispatch itself
+    # that must now fail, including after a start/open or compaction callback.
+    mgr.invoke_hook('on_session_open', session_id='child', reason='create', platform='cli')
+    mgr.invoke_hook('post_compaction', old_session_id='child', session_id='next-child')
+    assert call('child').get('error') and call('next-child').get('error') and not starts
+
+def test_ambiguous_finalize_cannot_stop_an_existing_conversation(child_api, monkeypatch):
+    service, mgr, call, hook, starts = child_api
+    service.bind(session_origin='fresh', session_id='child')
+    hook('subagent_start')  # collides with an existing independent owner
+    stopped = []
+    monkeypatch.setattr(service, 'stop', stopped.append)
+    mgr.invoke_hook('on_session_finalize', session_id='child')
+    assert stopped == []
