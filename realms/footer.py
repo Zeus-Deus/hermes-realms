@@ -121,18 +121,14 @@ class FooterItem:
         Every registered alias must agree: ids that resolve to two conversations are refused, as
         the ownership store refuses them when bound together.
         """
-        owners = self.service.owners
-        found = set()
-        for field, value in (("session_id", session.get("session_id")),
-                             ("stored_session_id", session.get("stored_session_id")),
-                             ("session_id", session.get("stored_session_id"))):
-            if value:
-                owner = owners.resolve(allow_missing=True, **{field: value})
-                if owner is not None:
-                    found.add(owner)
-        if len(found) > 1:
-            raise OwnerError("Conflicting session owners")
-        return next(iter(found), None)
+        sid, stored = session.get('session_id'), session.get('stored_session_id')
+        if not sid or self.service._unloaded or self._other_profile(session):
+            return None
+        keys = {'session_id': sid}
+        if stored and stored != sid:
+            keys['stored_session_id'] = stored
+        owner, child = self.service.owners.dispatch(allow_missing=True, **keys)
+        return None if child else owner
 
     def _other_profile(self, session):
         if not session.get("hermes_home"):
@@ -141,7 +137,7 @@ class FooterItem:
         return Path(session["hermes_home"]).resolve() != self.service.home
 
     def snapshot(self, session):
-        if self._other_profile(session):
+        if self.service._unloaded or self._other_profile(session):
             return None  # another profile's footer never shows this profile's realms, cached or not
         key = (session.get("session_id"), session.get("stored_session_id"))
         now = self._clock()
@@ -186,7 +182,9 @@ class FooterItem:
             raise ValueError(f"Unknown realm action {action_id!r}")
         identity = _identity(session)
         service = self.service
-        owner = service.bind(**identity)
+        owner = self.owner(session)
+        if owner is None or service.owners.permission(owner)['state'] != 'optional':
+            raise PermissionError('Realm footer no longer belongs to this conversation')
 
         def require_selected():
             # Every row carries the item's actions; only the selected row's own live realm is a
@@ -203,7 +201,7 @@ class FooterItem:
             # a kind switch or teardown in another process cannot slip in before the capture.
             with service._lock, service.owners.activation_guard(owner):
                 require_selected()
-                shot = service.command("shot", **identity)
+                shot = service._COMMANDS["shot"](service, owner, [], identity)
             return {"notice": f"Realm screenshot saved: {shot['path']}"}
         if action_id == "watch":
             return {"open_url": self.service.watch(owner, row_key)["url"], "notice": "Opening the Realm viewer"}

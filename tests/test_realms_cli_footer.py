@@ -173,6 +173,10 @@ def test_actions_on_a_retained_stopped_row_never_reach_the_live_realm(tmp_path, 
         with pytest.raises(ValueError, match="not running"):
             footer.on_action(action, session, "v-" + "e" * 24)  # nothing this chat owns
     assert stopped == [] and shots == []
+    never = {'session_id': 'unknown', 'stored_session_id': 'mine'}
+    with pytest.raises((ValueError, PermissionError)):
+        footer.on_action('stop', never, vm['id'])
+    assert service.owners.resolve(session_id='unknown', allow_missing=True) is None
     # The live row itself still works.
     assert "stopped" in footer.on_action("stop", session, vm["id"])["notice"]
     assert footer.on_action("shot", session, vm["id"])["notice"].endswith("/realm/screen.png")
@@ -237,6 +241,30 @@ def test_an_earlier_chat_awaiting_review_shows_review_without_a_desktop(tmp_path
     item = footer.snapshot({"session_id": "earlier-chat"})
     assert item is not None and item["label"].endswith("· review needed") and item["badge"] == "◈ review"
     assert item["actions"] == []
+
+
+def test_discovery_contributes_the_live_row_when_the_host_has_a_footer(tmp_path, monkeypatch):
+    from hermes_cli import plugins
+    from realms_test_paths import install_user_plugin
+
+    home = tmp_path / "profile"
+    install_user_plugin(home)
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    (home / "config.yaml").write_text("plugins: {enabled: [hermes-realms]}")
+    plugins.discover_plugins(force=True)
+    manager = plugins.get_plugin_manager()
+    assert manager.has_middleware("tool_execution")
+    footer_items = getattr(plugins, "get_plugin_footer_items", None)
+    if footer_items is None:
+        return  # The classic footer is optional; the guard is not.
+
+    manager.invoke_hook("on_session_open", session_id="mine", reason="create", platform="cli")
+    service = load("integration").get_integration(home)
+    _live(service, "mine", monkeypatch)
+    item, = (i for i in footer_items() if i["name"] == "realm")
+    session = {"session_id": "mine", "hermes_home": str(home)}
+    assert item["snapshot"](session)["badge"] == "◈ live"
+    assert item["snapshot"]({**session, "session_id": "unrelated"}) is None
 
 
 # -- the terminal viewer ---------------------------------------------------------------------------

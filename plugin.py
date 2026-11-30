@@ -220,6 +220,9 @@ def register(ctx):
         ctx.register_hook("on_session_finalize", lifecycle(lambda session_id, **kw: service.finalize(session_id=session_id)))
         ctx.register_hook("on_session_reset", lifecycle(service.reset))
         ctx.on_unload(service.unload)
+        if callable(register_footer := getattr(ctx, 'register_footer_item', None)):
+            footer = _load_runtime('footer').FooterItem(service)
+            register_footer('realm', snapshot=footer.snapshot, on_action=footer.on_action)
         ctx.register_skill("realms", Path(__file__).resolve().parent / "skills/realms/SKILL.md",
                            description="Use a private desktop without changing ordinary tools.")
         active = True
