@@ -21,7 +21,9 @@ def records(service, owner):
                 if vm:
                     validate_vm_record(r)
                     unit = scope_info(r['unit'])
-                    if unit.get('ActiveState') != 'active' or unit.get('InvocationID') != r.get('invocation_id'):
+                    if (unit.get('ActiveState') != 'active' or not r.get('invocation_id')
+                            or unit.get('InvocationID') != r['invocation_id']
+                            or not r.get('cgroup') or unit.get('ControlGroup') != r['cgroup']):
                         raise RealmError('VM unit is not the recorded live invocation')
                     stats = VmManager.record_stats(r)
                 else:

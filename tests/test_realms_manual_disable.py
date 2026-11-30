@@ -22,7 +22,7 @@ def test_registered_agent_cannot_clear_disable_but_manual_reenable_can(registere
     monkeypatch.setattr(integration, "setup_status", lambda **kw: {"ready": True})
     monkeypatch.setattr(integration, "vm_setup_status", lambda *a: {"ready": True})
     monkeypatch.setattr(service, "ready", lambda owner: starts.append(owner))
-    monkeypatch.setattr(service, "status", lambda owner: {
+    monkeypatch.setattr(service, "status", lambda owner, *, session_id: {
         "mode": service.owners.mode(owner, service.manager.config.default_mode),
         "kind": service.kind(owner),
     })

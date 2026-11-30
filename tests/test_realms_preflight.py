@@ -26,6 +26,16 @@ def test_status_is_passive_and_explains_both_choices_to_the_human(realm, monkeyp
     assert service._vm is None and not (service.home / 'realms/viewer').exists()
 
 
+def test_held_chat_can_inspect_prerequisites_without_granting_a_target(realm):
+    service = realm.service
+    held = service.bind(session_id='before-upgrade')
+    status = service.status(held, session_id='before-upgrade')
+    assert status['permission']['state'] == 'legacy-pending'
+    assert status['setup']['ready'] and status['vm_setup']['ready']
+    assert status['active_target'] is None and status['selected_kind'] is None
+    assert service.owners.permission(held)['state'] == 'legacy-pending'
+
+
 def test_status_before_selection_and_after_failed_switch(realm, monkeypatch):
     integration = runtime('integration')
     vm = {'ready': False, 'message': 'Run hermes realms vm install'}

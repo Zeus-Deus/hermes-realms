@@ -48,7 +48,10 @@ def details(status):
     active = f"{target['kind']} {target['id']}" if target else 'none'
     parts = [first, f"Session: {status['session_id']} · selected: {status['selected_kind'] or 'none'} · active: {active}"]
     if status['failed_requested_kind']:
-        parts.append('Failed request: ' + status['failed_requested_kind'])
+        parts.append('Failed request: ' + status['failed_requested_kind'] + ' · explicitly select a ready kind before retrying')
+    for row in status.get('realms', []):
+        if row.get('id') != (target or {}).get('id'):
+            parts.append(f"Workspace: {row['kind']} {row['id']} · {row['state']}")
     for label, probe in [('Regular', status['setup']), ('Omarchy VM', status['vm_setup'])]:
         parts.append(f"{label}: " + ('ready' if probe['ready'] else probe['message']))
     parts.extend([status['regular_isolation'], status['watch']['local'], status['watch']['remote']])

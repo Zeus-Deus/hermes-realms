@@ -51,7 +51,7 @@ def test_disabled_action_refuses_before_io_but_keeps_observation(tmp_path, monke
         with monkeypatch.context() as scoped:
             scoped.setattr(service, "records", lambda who: [record] if kind == "realm" else [])
             scoped.setattr(service, "vm_records", lambda who: [record] if kind == "omarchy-vm" else [])
-            scoped.setattr(service, "status", lambda who: {"mode": service.owners.mode(who, "realm")})
+            scoped.setattr(service, "status", lambda who, *, session_id: {"mode": service.owners.mode(who, "realm")})
             scoped.setattr(service, "watch", lambda who, rid: {"view_only": True, "id": rid})
             scoped.setattr(service.manager, "resize", execute)
             service._vm = SimpleNamespace(config=service.manager.config, push=execute, pull=execute)

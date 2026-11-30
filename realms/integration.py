@@ -795,6 +795,8 @@ class RealmIntegration:
         from .permission_transition import held_status
         permission = self.owners.permission(owner)
         info = {"profile_home": str(self.home), "session_id": session_id,
+                "setup": setup_status(driver_executable=self.driver_executable, preflight=True),
+                "vm_setup": vm_setup_status(self.home),
                 "watch": {"local": "For a live desktop, use /realm watch or the Watch button above the Desktop composer.",
                           "remote": "On the owning backend run hermes realms view ID over SSH. Run the printed SSH tunnel command on the viewing device and open the link there. Do not share the ticket."},
                 "regular_isolation": "The private desktop shares the host filesystem, network and kernel. Use $TMPDIR for Realm-local temp files; absolute /tmp is shared with the host."}
@@ -803,8 +805,8 @@ class RealmIntegration:
                     "active_target": None, "failed_requested_kind": None}
         from .status_snapshot import records
         rows = records(self, owner)
-        kind = self.kind(owner)
         stored, requested, outcome = self.owners.selection(owner)
+        kind = stored or self.manager.config.default_kind
         mode = self.owners.mode(owner, self.manager.config.default_mode)
         live = [r for r in rows if r['kind'] == kind and r['state'] == 'live']
         active = {k: live[0][k] for k in ('kind', 'id')} if len(live) == 1 and mode == 'realm' else None
@@ -819,8 +821,6 @@ class RealmIntegration:
             "mode": mode,
             "kind": kind,
             "realms": rows,
-            "setup": setup_status(driver_executable=self.driver_executable, preflight=True),
-            "vm_setup": vm_setup_status(self.home),
         }
 
     def watch(self, owner, realm_id):
