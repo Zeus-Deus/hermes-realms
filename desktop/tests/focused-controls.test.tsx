@@ -20,12 +20,16 @@ const status = { permission: { state: 'optional' }, requested: true, mode: 'real
 const ticket = `http://127.0.0.1:39516/realms/${id}/view#ticket=${'x'.repeat(43)}`
 const envelope = (data: unknown) => ({ type: 'plugin', output: JSON.stringify(data) })
 const focus = (id: string | null) => { $activeSessionId.set(id); $selectedStoredSessionId.set(id) }
-function mount(reply: (arg: string, session: string) => unknown = () => status, connection = 'local', mode = connection === 'local' ? 'local' : 'remote', renderer = 'file:///app/index.html') {
+const pluginCatalog = (present: boolean) => ({ categories: present ? [{name: 'Plugin commands', pairs: [['/realm', 'Manage private desktop']]}] : [] })
+function mount(reply: (arg: string, session: string) => unknown = () => status, connection = 'local', mode = connection === 'local' ? 'local' : 'remote', renderer = 'file:///app/index.html', catalog = () => pluginCatalog(true), responseType = 'plugin') {
   vi.spyOn(document, 'URL', 'get').mockReturnValue(renderer)
   $sessions.set(['first', 'second'].map(id => ({ id, profile: 'work', connection_id: connection })) as never)
   focus('first')
   vi.spyOn(host, 'profileRoutes').mockResolvedValue([{ ...route, connectionId: connection, mode: mode as 'local' | 'remote' }])
-  const rpc = vi.spyOn(host, 'requestProfile').mockImplementation(async (_r, _m, p) => envelope(await reply(String(p?.arg), String(p?.session_id))))
+  const inventory = vi.fn(catalog)
+  const rpc = vi.fn(async (_r: unknown, _m: string, p?: Record<string, unknown>) =>
+    ({...envelope(await reply(String(p?.arg), String(p?.session_id))), type: responseType}))
+  vi.spyOn(host, 'requestProfile').mockImplementation((r, m, p) => m === 'commands.catalog' ? Promise.resolve(inventory()) : rpc(r, m, p))
   const ctx = createPluginContext('hermes-realms', fn => dispose.push(fn))
   const open = vi.spyOn(ctx.os, 'openExternal').mockResolvedValue(true)
   plugin.register(ctx)
@@ -36,11 +40,11 @@ function mount(reply: (arg: string, session: string) => unknown = () => status, 
     <section aria-label="Second"><ComposerTopSlot sessionId="second"/></section>
     <section aria-label="Draft"><ComposerTopSlot/></section>
   </QueryClientProvider>)
-  return { view, rpc, open, client }
+  return { view, rpc, open, client, inventory }
 }
 afterEach(() => {
   cleanup(); dispose.splice(0).forEach(fn => fn()); clients.splice(0).forEach(client => client.clear())
-  vi.restoreAllMocks(); focus(null); $sessions.set([])
+  vi.useRealTimers(); vi.restoreAllMocks(); focus(null); $sessions.set([])
 })
 
 it('renders controls only in the focused bound composer and changes owner without a stale frame', async () => {
@@ -142,7 +146,7 @@ it.each([
   const {view, rpc} = mount(() => label.startsWith('Use') ? {...status, realms: []} : status)
   fireEvent.click(await view.findByRole('button', {name: label}))
   await waitFor(() => expect(rpc.mock.calls.map(c => c[2]?.arg)).toEqual(['status --json', arg, 'status --json']))
-  expect(rpc).toHaveBeenCalledWith(route, 'command.dispatch', {session_id:'first', name:'realm', arg})
+  expect(rpc).toHaveBeenCalledWith(route, 'command.dispatch', {profile:'work', session_id:'first', name:'realm', arg})
 })
 
 it('does not offer to stop an earlier desktop before its permission review', async () => {
@@ -152,21 +156,91 @@ it('does not offer to stop an earlier desktop before its permission review', asy
   expect(view.queryByRole('button',{name:'Use Realm'})).toBeNull()
 })
 
-it('describes setup for the requested kind even if the previous kind is still selected', async () => {
+it('starts setup only for the requested unready kind', async () => {
   const {view,rpc} = mount(() => ({...status, requested_kind:'omarchy-vm', vm_setup:{ready:false}, realms:[]}))
-  await view.findByText(/hermes realms vm doctor/)
-  expect(rpc.mock.calls.map(c=>c[2]?.arg)).toEqual(['status --json'])
+  fireEvent.click(await view.findByRole('button', {name:'Set up Omarchy VM'}))
+  await waitFor(()=>expect(rpc.mock.calls.map(c=>c[2]?.arg)).toEqual(['status --json','setup vm','status --json']))
 })
 
-it('shows missing prerequisites for either kind before selection and starts only the chosen setup', async () => {
+it('offers only the administrator step when packages are missing', async () => {
   const {view,rpc} = mount(arg => arg === 'setup vm' ? {state:'running'} : {...status, requested:false, realms:[],
     vm_setup:{ready:false, package_command:'pacman -S --needed qemu-full'}})
-  const setup = await view.findByRole('button',{name:'Set up Omarchy VM'})
-  expect(view.getByText('pacman -S --needed qemu-full')).toBeTruthy()
+  await view.findByText('pacman -S --needed qemu-full')
   expect(view.getByRole('button',{name:/Copy package command/})).toBeTruthy()
   expect(rpc.mock.calls.map(c=>c[2]?.arg)).toEqual(['status --json'])
-  fireEvent.click(setup)
-  await waitFor(()=>expect(rpc.mock.calls.map(c=>c[2]?.arg)).toEqual(['status --json','setup vm','status --json']))
+  expect(view.queryByRole('button',{name:'Set up Omarchy VM'})).toBeNull()
+})
+
+it('leaves no row on a route without a Realm plugin command, even across polls', async () => {
+  vi.useFakeTimers()
+  const {view,rpc,inventory} = mount(() => { throw Error('unsupported_command') }, 'remote', 'remote', undefined,
+    () => ({categories: [{name:'User commands', pairs:[['/realm','unrelated command']]}]}))
+  await tick(65000)
+  expect(inventory).toHaveBeenCalled()
+  expect(rpc).not.toHaveBeenCalled()
+  expect(view.getByRole('region',{name:'First'}).childNodes).toHaveLength(0)
+})
+
+// Let query notifications render between timer-driven refreshes, including a slow RPC.
+async function tick(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+}
+
+it('keeps the same compact row through slow polls, isolated failures and sustained loss', async () => {
+  vi.useFakeTimers()
+  const unready = {...status, realms:[], setup:{ready:false, message:'Realms setup required: pinned Cua driver (run hermes realms install-driver in this profile). Run hermes realms doctor in this profile; host fallback is disabled.'}}
+  let reply: () => unknown = () => unready
+  const {view,rpc} = mount(() => reply(), 'local', 'local', undefined, undefined, 'exec')
+  await tick(10)
+  const row = view.getByRole('group',{name:'Private desktop'})
+  expect(row.textContent).toContain('pinned Cua driver')
+  expect(within(row).getByRole('button',{name:'Set up Realm'})).toBeTruthy()
+  const text = row.textContent
+  let reject!: () => void
+  reply = () => new Promise((_res, rej) => { reject = () => rej(Error('timeout')) })
+  await tick(5000)
+  expect(rpc).toHaveBeenCalledTimes(2)
+  expect(row.textContent).toBe(text)
+  await act(async () => reject()); await tick(2)
+  expect(row.textContent).toBe(text)
+  reply = () => { throw Error('timeout') }
+  await tick(10010)
+  expect(view.getByText(/Realm status unavailable/)).toBeTruthy()
+  reply = () => new Promise(() => {})
+  await tick(5000)
+  expect(view.getByRole('group')).toBe(row)
+  expect(row.textContent).toContain('Realm status unavailable')
+})
+
+it('rechecks command ownership on status failure and removes a now-disabled backend', async () => {
+  vi.useFakeTimers()
+  let enabled = true
+  const {view,rpc} = mount(() => { if (!enabled) throw Error('unsupported_command'); return status },
+    'remote', 'remote', undefined, () => pluginCatalog(enabled))
+  await tick(10)
+  expect(view.getByRole('group')).toBeTruthy()
+  enabled = false
+  await tick(5000)
+  expect(view.getByRole('region',{name:'First'}).childNodes).toHaveLength(0)
+  const calls = rpc.mock.calls.length
+  await tick(15000)
+  expect(rpc).toHaveBeenCalledTimes(calls)
+})
+
+it('does not blink between cold failed polls; a good status replaces the warning in place', async () => {
+  vi.useFakeTimers()
+  let failing = true
+  const {view} = mount(() => { if (failing) throw Error('timeout'); return status })
+  await tick(10)
+  expect(view.queryByText(/Realm status unavailable/)).toBeNull()
+  await tick(10010)
+  const row = view.getByRole('group')
+  expect(row.textContent).toContain('Realm status unavailable')
+  failing = false
+  await tick(5000)
+  expect(view.getByRole('group')).toBe(row)
+  expect(within(row).getByRole('button',{name:'Watch in browser'})).toBeTruthy()
 })
 
 it('distinguishes a failed VM request from an actual selection', async () => {

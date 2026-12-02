@@ -20,7 +20,7 @@ describe('official composer', () => {
   it('addresses the exact connection, profile and runtime chat', async () => {
     const host = sdk()
     expect(await dispatchOwned(host, session, owner, 'status --json')).toEqual({kind: 'realm'})
-    expect(host.requestProfile).toHaveBeenCalledWith(route, 'command.dispatch', { session_id: 'live-id', name: 'realm', arg: 'status --json' })
+    expect(host.requestProfile).toHaveBeenCalledWith(route, 'command.dispatch', { profile: 'work', session_id: 'live-id', name: 'realm', arg: 'status --json' })
   })
   it('does not dispatch when focus changes during route discovery', async () => {
     const host = sdk()

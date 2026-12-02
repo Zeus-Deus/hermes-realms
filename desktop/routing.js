@@ -26,22 +26,44 @@ export async function ownedRoute(api, session, owner, expected) {
 // safely interpret that route's loopback viewer address on this machine.
 export const localViewer = route => route.mode === 'local' && document.URL.startsWith('file:///');
 
+// Only the winning plugin command is eligible. A quick command named /realm
+// takes precedence on both gateways; never run it as a status probe or action.
+async function hasRealmCommand(api, route) {
+  const catalog = await api.requestProfile(route, 'commands.catalog', { profile: route.targetProfile });
+  if (catalog?.plugin_discovery_error || !Array.isArray(catalog?.categories)) throw new Error('Command discovery unavailable');
+  return catalog.categories.some(group => group.name === 'Plugin commands' && group.pairs.some(([name]) => name === '/realm'));
+}
+
+export async function discoverRoute(api, session, owner, signal) {
+  const route = await ownedRoute(api, session, owner);
+  if (signal.aborted || !current(api, session, owner)) throw new Error('Chat owner changed');
+  const enabled = await hasRealmCommand(api, route);
+  if (signal.aborted || !current(api, session, owner)) throw new Error('Chat owner changed');
+  return enabled ? route : null;
+}
+
 async function request(api, session, owner, arg, { expected, active = () => true } = {}) {
   const route = await ownedRoute(api, session, owner, expected);
   const allowed = () => active() && current(api, session, owner);
   if (!allowed()) throw new Error('Chat owner changed');
+  if (arg !== 'status --json') {
+    if (!await hasRealmCommand(api, route)) throw new Error('Realm command unavailable');
+    await ownedRoute(api, session, owner, route);
+    if (!allowed()) throw new Error('Chat owner changed');
+  }
   if (arg === 'watch' && !localViewer(route)) throw new Error('Remote viewer unavailable');
   const response = await api.requestProfile(route, 'command.dispatch', {
-    session_id: session.sessionId, name: 'realm', arg
+    profile: route.targetProfile, session_id: session.sessionId, name: 'realm', arg
   });
-  if (!allowed() || response?.type !== 'plugin') throw new Error('Chat owner changed');
+  // The canonical gateway wraps plugin output as exec; the legacy gateway uses plugin.
+  if (!allowed() || !['exec', 'plugin'].includes(response?.type)) throw new Error('Chat owner changed');
   const value = JSON.parse(response.output);
   if (!value || typeof value !== 'object' || Array.isArray(value) || value.error) throw new Error('Realm request refused');
   return { value, route };
 }
 
-export function readStatus(api, session, owner, signal) {
-  return request(api, session, owner, 'status --json', { active: () => !signal.aborted });
+export function readStatus(api, session, owner, expected, signal) {
+  return request(api, session, owner, 'status --json', { expected, active: () => !signal.aborted });
 }
 
 export async function dispatchOwned(api, session, owner, arg, options) {
